@@ -16,11 +16,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -51,17 +54,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.core.model.AccentPalette
+import com.example.core.model.FontScaleOption
 import com.example.core.model.ThemeMode
 import com.example.core.util.formatDateTime
 import com.example.security.BiometricAuthHelper
 import com.example.ui.components.IconCircleBadge
 import com.example.ui.components.LedgerCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.finance.WishlistCalculatorDialog
 import com.example.ui.state.LifeLedgerViewModel
 import com.example.ui.state.MainUiState
 
@@ -73,6 +81,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenManageAccounts: () -> Unit,
     onOpenManageCategories: () -> Unit,
+    onOpenGoalsBudgets: () -> Unit,
+    onOpenRecurringBills: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -81,6 +91,7 @@ fun SettingsScreen(
     var showPinDialog by remember { mutableStateOf(false) }
     var newPin by remember { mutableStateOf("") }
     var confirmRemovePin by remember { mutableStateOf(false) }
+    var showWishlistCalc by remember { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -136,6 +147,43 @@ fun SettingsScreen(
                                 selected = prefs.themeMode == mode,
                                 onClick = { vm.setThemeMode(mode) },
                                 label = { Text(mode.label) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("Warna Aksen", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        AccentPalette.entries.forEach { palette ->
+                            FilterChip(
+                                selected = prefs.accentPalette == palette,
+                                onClick = { vm.setAccentPalette(palette) },
+                                modifier = Modifier.testTag("settings_palette_${palette.name.lowercase()}"),
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(palette.swatchHex))
+                                    )
+                                },
+                                label = { Text(palette.label) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("Ukuran Teks", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FontScaleOption.entries.forEach { option ->
+                            FilterChip(
+                                selected = prefs.fontScale == option,
+                                onClick = { vm.setFontScale(option) },
+                                modifier = Modifier.testTag("settings_font_${option.name.lowercase()}"),
+                                label = { Text(option.label) }
                             )
                         }
                     }
@@ -249,6 +297,141 @@ fun SettingsScreen(
                             Text("Restore")
                         }
                     }
+                    if (prefs.backupShareSheetEnabled) {
+                        Spacer(Modifier.height(8.dp))
+                        FilledTonalButton(
+                            onClick = { vm.shareBackupJson(context) },
+                            modifier = Modifier.fillMaxWidth().testTag("settings_share_backup_btn")
+                        ) {
+                            Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Kirim Backup JSON")
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text("Auto-Backup Lokal Terjadwal", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "Menyimpan JSON otomatis ke folder Download/LifeLedger.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "OFF" to "Nonaktif",
+                            "DAILY" to "Harian 22:00",
+                            "WEEKLY" to "Mingguan"
+                        ).forEach { (code, label) ->
+                            FilterChip(
+                                selected = prefs.autoBackupMode == code,
+                                onClick = { vm.setAutoBackupMode(code) },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("settings_autobackup_${code.lowercase()}")
+                            )
+                        }
+                    }
+                    if (prefs.lastAutoBackupAt > 0L) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Auto-backup terakhir: ${formatDateTime(prefs.lastAutoBackupAt)}" +
+                                if (prefs.lastAutoBackupPath.isNotBlank()) " (${prefs.lastAutoBackupPath})" else "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            // Optional Phase 5 Modules & Per-Module Locks
+            item { SectionHeader(title = "Modul Opsional & Kunci Modul") }
+            item {
+                LedgerCard {
+                    SettingSwitchRow(
+                        title = "Target Tabungan & Batas Anggaran",
+                        subtitle = "Progress tabungan & limit pengeluaran per kategori",
+                        checked = prefs.goalsBudgetEnabled,
+                        onCheckedChange = { vm.setGoalsBudgetEnabled(it) }
+                    )
+                    if (prefs.goalsBudgetEnabled) {
+                        OutlinedButton(
+                            onClick = onOpenGoalsBudgets,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("settings_open_goals_btn")
+                        ) { Text("Kelola Tabungan & Anggaran") }
+                    }
+                    SettingSwitchRow(
+                        title = "Pengingat Tagihan Rutin (H-3)",
+                        subtitle = "Kartu pengingat di Home & notifikasi lokal harian",
+                        checked = prefs.recurringBillsEnabled,
+                        onCheckedChange = {
+                            if (it) ensureNotificationPermission()
+                            vm.setRecurringBillsEnabled(it)
+                        }
+                    )
+                    if (prefs.recurringBillsEnabled) {
+                        OutlinedButton(
+                            onClick = onOpenRecurringBills,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("settings_open_bills_btn")
+                        ) { Text("Kelola Tagihan Rutin") }
+                    }
+                    SettingSwitchRow(
+                        title = "Widget Minimalis 1 Baris (Hemat Baterai)",
+                        subtitle = "Saldo ringkas tipis + tombol \"+\" cepat di homescreen",
+                        checked = prefs.minimalWidgetEnabled,
+                        onCheckedChange = { vm.setMinimalWidgetEnabled(it) }
+                    )
+                    SettingSwitchRow(
+                        title = "Kalkulator Target Beli Barang (Wishlist)",
+                        subtitle = "Hitung estimasi tanggal nabung tanpa ganggu uang bisnis",
+                        checked = prefs.wishlistCalcEnabled,
+                        onCheckedChange = { vm.setWishlistCalcEnabled(it) }
+                    )
+                    if (prefs.wishlistCalcEnabled) {
+                        OutlinedButton(
+                            onClick = { showWishlistCalc = true },
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("settings_open_wishlist_btn")
+                        ) { Text("Buka Kalkulator Wishlist") }
+                    }
+                    SettingSwitchRow(
+                        title = "Backup & Restore via Share Sheet",
+                        subtitle = "Tampilkan tombol Kirim Backup JSON ke Telegram/Drive",
+                        checked = prefs.backupShareSheetEnabled,
+                        onCheckedChange = { vm.setBackupShareSheetEnabled(it) }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("Kunci Terpisah per Modul Sensitif", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "Membutuhkan PIN 6 digit (bisa dipadukan dengan sidik jari).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    SettingSwitchRow(
+                        title = "Kunci Modul Investasi",
+                        subtitle = "Tanya PIN/Biometrik saat membuka tab Investasi",
+                        checked = prefs.lockInvestments,
+                        onCheckedChange = { enabled ->
+                            if (enabled && prefs.pinHash.isBlank()) showPinDialog = true
+                            else vm.setLockInvestments(enabled)
+                        }
+                    )
+                    SettingSwitchRow(
+                        title = "Kunci Modul Hutang / Piutang",
+                        subtitle = "Tanya PIN/Biometrik saat membuka tab Hutang/Piutang",
+                        checked = prefs.lockDebts,
+                        onCheckedChange = { enabled ->
+                            if (enabled && prefs.pinHash.isBlank()) showPinDialog = true
+                            else vm.setLockDebts(enabled)
+                        }
+                    )
+                    SettingSwitchRow(
+                        title = "Kunci Modul Jurnal",
+                        subtitle = "Tanya PIN/Biometrik saat membuka tab Jurnal",
+                        checked = prefs.lockJournal,
+                        onCheckedChange = { enabled ->
+                            if (enabled && prefs.pinHash.isBlank()) showPinDialog = true
+                            else vm.setLockJournal(enabled)
+                        }
+                    )
                 }
             }
 
@@ -309,6 +492,15 @@ fun SettingsScreen(
                             vm.setJournalReminder(it)
                         }
                     )
+                    SettingSwitchRow(
+                        title = "Notifikasi Rekap Harian (21:00)",
+                        subtitle = "Ringkasan keuangan, laba pulsa, habit & mood malam",
+                        checked = prefs.dailySummaryNotifEnabled,
+                        onCheckedChange = {
+                            if (it) ensureNotificationPermission()
+                            vm.setDailySummaryNotifEnabled(it)
+                        }
+                    )
                 }
             }
         }
@@ -357,6 +549,13 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(onClick = { confirmRemovePin = false }) { Text("Batal") }
             }
+        )
+    }
+
+    if (showWishlistCalc) {
+        WishlistCalculatorDialog(
+            onCopied = { vm.showInfoToast("Hasil target wishlist disalin.") },
+            onDismiss = { showWishlistCalc = false }
         )
     }
 }

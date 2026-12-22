@@ -10,7 +10,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.example.core.model.AccentPalette
+import com.example.core.model.FontScaleOption
 
 data class SemanticLedgerColors(
     val income: Color,
@@ -119,12 +123,88 @@ val LifeLedgerShapes = Shapes(
 @Composable
 fun LifeLedgerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    accentPalette: AccentPalette = AccentPalette.EMERALD,
+    fontScale: FontScaleOption = FontScaleOption.NORMAL,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val baseScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val colorScheme = when (accentPalette) {
+        AccentPalette.EMERALD -> baseScheme
+        AccentPalette.VIOLET -> if (darkTheme) {
+            baseScheme.copy(
+                primary = Color(0xFFCBB2F5),
+                onPrimary = Color(0xFF331B5E),
+                primaryContainer = Color(0xFF472F73),
+                onPrimaryContainer = Color(0xFFEBDCFF),
+                secondary = Color(0xFFC5BBD6),
+                secondaryContainer = Color(0xFF352E42),
+                onSecondaryContainer = Color(0xFFE6DFF2)
+            )
+        } else {
+            baseScheme.copy(
+                primary = Color(0xFF6B4EA0),
+                onPrimary = Color.White,
+                primaryContainer = Color(0xFFEBE2FB),
+                onPrimaryContainer = Color(0xFF28124D),
+                secondary = Color(0xFF695E7A),
+                secondaryContainer = Color(0xFFEDE8F5),
+                onSecondaryContainer = Color(0xFF241B33)
+            )
+        }
+        AccentPalette.OCEAN -> if (darkTheme) {
+            baseScheme.copy(
+                primary = Color(0xFF8CC8EE),
+                onPrimary = Color(0xFF00344D),
+                primaryContainer = Color(0xFF0F4A69),
+                onPrimaryContainer = Color(0xFFCFEAFF),
+                secondary = Color(0xFFA9C5D6),
+                secondaryContainer = Color(0xFF243642),
+                onSecondaryContainer = Color(0xFFD7E8F3)
+            )
+        } else {
+            baseScheme.copy(
+                primary = Color(0xFF28668F),
+                onPrimary = Color.White,
+                primaryContainer = Color(0xFFD8ECF8),
+                onPrimaryContainer = Color(0xFF0B2E46),
+                secondary = Color(0xFF4F6778),
+                secondaryContainer = Color(0xFFE3EDF3),
+                onSecondaryContainer = Color(0xFF152836)
+            )
+        }
+        AccentPalette.MONOCHROME -> if (darkTheme) {
+            baseScheme.copy(
+                primary = Color(0xFFD5D9DC),
+                onPrimary = Color(0xFF1E2225),
+                primaryContainer = Color(0xFF363C40),
+                onPrimaryContainer = Color(0xFFECEFF1),
+                secondary = Color(0xFFB8BEC2),
+                secondaryContainer = Color(0xFF2B3033),
+                onSecondaryContainer = Color(0xFFE1E5E8)
+            )
+        } else {
+            baseScheme.copy(
+                primary = Color(0xFF3F454A),
+                onPrimary = Color.White,
+                primaryContainer = Color(0xFFE4E7EA),
+                onPrimaryContainer = Color(0xFF191D20),
+                secondary = Color(0xFF5D6469),
+                secondaryContainer = Color(0xFFECEDEF),
+                onSecondaryContainer = Color(0xFF222629)
+            )
+        }
+    }
     val semanticColors = if (darkTheme) DarkSemanticColors else LightSemanticColors
+    val currentDensity = LocalDensity.current
+    val scaledDensity = Density(
+        density = currentDensity.density,
+        fontScale = currentDensity.fontScale * fontScale.scaleFactor
+    )
 
-    CompositionLocalProvider(LocalSemanticColors provides semanticColors) {
+    CompositionLocalProvider(
+        LocalSemanticColors provides semanticColors,
+        LocalDensity provides scaledDensity
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = LifeLedgerTypography,

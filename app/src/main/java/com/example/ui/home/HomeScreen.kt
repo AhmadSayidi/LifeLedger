@@ -26,15 +26,20 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.NorthEast
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SouthWest
 import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.Summarize
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -75,6 +80,8 @@ import com.example.ui.theme.MoneyHeroStyle
 import com.example.ui.theme.MoneyMediumStyle
 import com.example.ui.theme.MoneySmallStyle
 
+import com.example.ui.finance.computeBillDaysRemaining
+
 @Composable
 fun HomeScreen(
     state: MainUiState,
@@ -82,6 +89,11 @@ fun HomeScreen(
     onTogglePrivacy: () -> Unit,
     onToggleTheme: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenGlobalSearch: () -> Unit,
+    onOpenDailySummary: () -> Unit,
+    onOpenMonthlyReport: () -> Unit,
+    onOpenRecurringBills: () -> Unit,
+    onMarkBillPaid: (Long, String) -> Unit,
     onNavigateFinance: (Int) -> Unit,
     onNavigateActivity: (Int) -> Unit,
     onToggleSchedule: (Long, Boolean) -> Unit,
@@ -132,6 +144,16 @@ fun HomeScreen(
                             text = isoDateToDisplay(today),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenGlobalSearch,
+                        modifier = Modifier.testTag("home_global_search_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = "Pencarian global",
+                            tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
                     IconButton(
@@ -342,6 +364,143 @@ fun HomeScreen(
                 }
             }
 
+            // Daily Recap & Monthly Report quick cards
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LedgerCard(
+                        onClick = onOpenDailySummary,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentPadding = PaddingValues(12.dp),
+                        modifier = Modifier.weight(1f).testTag("home_daily_summary_btn")
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconCircleBadge(
+                                icon = Icons.Outlined.Summarize,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+                                size = 34.dp,
+                                iconSize = 18.dp
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text("Rekap Hari Ini", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Tutup buku harian",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    LedgerCard(
+                        onClick = onOpenMonthlyReport,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        contentPadding = PaddingValues(12.dp),
+                        modifier = Modifier.weight(1f).testTag("home_monthly_report_card")
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconCircleBadge(
+                                icon = Icons.Outlined.PieChart,
+                                tint = MaterialTheme.colorScheme.primary,
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                size = 34.dp,
+                                iconSize = 18.dp
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text("Laporan Bulan", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Grafik & CSV/PDF",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Optional H-3 Recurring Bills Reminder Banner
+            val currentMonthKey = today.take(7)
+            val dueSoonBills = if (state.prefs.recurringBillsEnabled) {
+                state.finance.recurringBills.filter { bill ->
+                    bill.isActive &&
+                        bill.lastPaidMonthKey != currentMonthKey &&
+                        computeBillDaysRemaining(bill.dueDayOfMonth) in 0..3
+                }
+            } else emptyList()
+            if (dueSoonBills.isNotEmpty()) {
+                item {
+                    LedgerCard(
+                        onClick = onOpenRecurringBills,
+                        containerColor = semantic.businessContainer,
+                        contentPadding = PaddingValues(14.dp),
+                        modifier = Modifier.testTag("home_recurring_bills_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.NotificationsActive,
+                                    contentDescription = "Pengingat tagihan rutin",
+                                    tint = semantic.business,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "${dueSoonBills.size} tagihan rutin jatuh tempo ≤ 3 hari",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                            TextButton(onClick = onOpenRecurringBills) {
+                                Text("Kelola")
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        dueSoonBills.take(3).forEach { bill ->
+                            val d = computeBillDaysRemaining(bill.dueDayOfMonth)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${bill.name} (${if (d == 0) "Hari ini" else "H-$d"})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                    Text(
+                                        text = formatRupiah(bill.amount, privacy),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f)
+                                    )
+                                }
+                                TextButton(onClick = { onMarkBillPaid(bill.id, currentMonthKey) }) {
+                                    Text("Lunas")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Upcoming Schedules
             item {
                 SectionHeader(
@@ -517,6 +676,25 @@ fun CompactTransactionRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (tx.receiptPath.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.ReceiptLong,
+                            contentDescription = "Ada lampiran struk",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = "Lampiran struk",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = buildString {

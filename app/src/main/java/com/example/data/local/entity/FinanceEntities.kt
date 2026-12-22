@@ -85,7 +85,8 @@ data class TransactionEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val adminFeeAmount: Long = 0L,
     val adminFeeType: String = "FIXED", // "FIXED" or "PERCENT"
-    val adminFeeRate: Double = 0.0
+    val adminFeeRate: Double = 0.0,
+    val receiptPath: String = ""
 )
 
 /**

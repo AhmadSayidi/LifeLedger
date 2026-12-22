@@ -1,12 +1,17 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +29,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +39,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -44,17 +51,27 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.model.ThemeMode
 import com.example.ui.activity.ActivityScreen
 import com.example.ui.components.QuickAddMode
 import com.example.ui.components.QuickAddSheet
+import com.example.ui.components.TransactionPrefill
+import com.example.ui.components.VoiceInputDialog
 import com.example.ui.finance.FinanceScreen
+import com.example.ui.finance.GoalsBudgetsScreen
+import com.example.ui.finance.MonthlyReportScreen
+import com.example.ui.finance.RecurringBillsScreen
+import com.example.ui.home.DailySummarySheet
+import com.example.ui.home.GlobalSearchSheet
 import com.example.ui.home.HomeScreen
 import com.example.ui.journal.JournalScreen
 import com.example.ui.lock.AppLockGateScreen
@@ -80,16 +97,21 @@ private enum class OverlayRoute {
     NONE,
     SETTINGS,
     MANAGE_ACCOUNTS,
-    MANAGE_CATEGORIES
+    MANAGE_CATEGORIES,
+    MONTHLY_REPORT,
+    GOALS_BUDGETS,
+    RECURRING_BILLS
 }
 
 class MainActivity : ComponentActivity() {
     private val pendingQuickAddExtra = mutableStateOf<String?>(null)
+    private val pendingOpenDailySummary = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         pendingQuickAddExtra.value = intent?.getStringExtra(EXTRA_QUICK_ADD_MODE)
+        pendingOpenDailySummary.value = intent?.getBooleanExtra(EXTRA_OPEN_DAILY_SUMMARY, false) == true
         val container = (application as LifeLedgerApp).container
 
         setContent {
@@ -102,7 +124,11 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.LIGHT -> false
             }
 
-            LifeLedgerTheme(darkTheme = isDark) {
+            LifeLedgerTheme(
+                darkTheme = isDark,
+                accentPalette = state.prefs.accentPalette,
+                fontScale = state.prefs.fontScale
+            ) {
                 val requiresLock = state.isLoaded &&
                     state.prefs.isAppLockEnabled &&
                     state.prefs.pinHash.isNotBlank()
@@ -120,7 +146,9 @@ class MainActivity : ComponentActivity() {
                         vm = vm,
                         isDarkActive = isDark,
                         pendingQuickAddExtra = pendingQuickAddExtra.value,
-                        onConsumeQuickAddExtra = { pendingQuickAddExtra.value = null }
+                        onConsumeQuickAddExtra = { pendingQuickAddExtra.value = null },
+                        pendingOpenDailySummary = pendingOpenDailySummary.value,
+                        onConsumeOpenDailySummary = { pendingOpenDailySummary.value = false }
                     )
                 }
             }
@@ -133,10 +161,14 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra(EXTRA_QUICK_ADD_MODE)?.let {
             pendingQuickAddExtra.value = it
         }
+        if (intent.getBooleanExtra(EXTRA_OPEN_DAILY_SUMMARY, false)) {
+            pendingOpenDailySummary.value = true
+        }
     }
 
     companion object {
         const val EXTRA_QUICK_ADD_MODE = "com.example.lifeledger.EXTRA_QUICK_ADD_MODE"
+        const val EXTRA_OPEN_DAILY_SUMMARY = "com.example.lifeledger.EXTRA_OPEN_DAILY_SUMMARY"
     }
 }
 
@@ -145,8 +177,11 @@ private fun LifeLedgerRootScaffold(
     vm: LifeLedgerViewModel,
     isDarkActive: Boolean,
     pendingQuickAddExtra: String?,
-    onConsumeQuickAddExtra: () -> Unit
+    onConsumeQuickAddExtra: () -> Unit,
+    pendingOpenDailySummary: Boolean,
+    onConsumeOpenDailySummary: () -> Unit
 ) {
+    val context = LocalContext.current
     val state by vm.uiState.collectAsStateWithLifecycle()
     val pulsaImportReport by vm.pulsaImportReport.collectAsStateWithLifecycle()
     val showPulsaPriceReview by vm.showPulsaPriceReview.collectAsStateWithLifecycle()
@@ -156,8 +191,29 @@ private fun LifeLedgerRootScaffold(
     var financeSubTab by rememberSaveable { mutableIntStateOf(0) }
     var activitySubTab by rememberSaveable { mutableIntStateOf(0) }
     var overlay by rememberSaveable { mutableStateOf(OverlayRoute.NONE) }
+    var showGlobalSearch by remember { mutableStateOf(false) }
+    var showDailySummary by remember { mutableStateOf(false) }
+    var showVoiceInput by remember { mutableStateOf(false) }
+    var transactionPrefill by remember { mutableStateOf<TransactionPrefill?>(null) }
+    var unlockedModules by remember { mutableStateOf(setOf<String>()) }
     var quickAddMode by remember { mutableStateOf<QuickAddMode?>(null) }
     var editingTransaction by remember { mutableStateOf<com.example.data.local.entity.TransactionEntity?>(null) }
+
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) showVoiceInput = true
+        else vm.showInfoToast("Izin mikrofon diperlukan untuk catat via suara.")
+    }
+
+    LaunchedEffect(pendingOpenDailySummary) {
+        if (pendingOpenDailySummary) {
+            overlay = OverlayRoute.NONE
+            currentTab = MainTab.HOME
+            showDailySummary = true
+            onConsumeOpenDailySummary()
+        }
+    }
 
     LaunchedEffect(pendingQuickAddExtra) {
         when (pendingQuickAddExtra) {
@@ -197,6 +253,8 @@ private fun LifeLedgerRootScaffold(
                     onBack = { overlay = OverlayRoute.NONE },
                     onOpenManageAccounts = { overlay = OverlayRoute.MANAGE_ACCOUNTS },
                     onOpenManageCategories = { overlay = OverlayRoute.MANAGE_CATEGORIES },
+                    onOpenGoalsBudgets = { overlay = OverlayRoute.GOALS_BUDGETS },
+                    onOpenRecurringBills = { overlay = OverlayRoute.RECURRING_BILLS },
                     modifier = Modifier.padding(innerPadding)
                 )
             }
@@ -218,6 +276,39 @@ private fun LifeLedgerRootScaffold(
             )
             return
         }
+        OverlayRoute.MONTHLY_REPORT -> {
+            MonthlyReportScreen(
+                state = state,
+                snackbarHostState = snackbarHostState,
+                onExportCsv = { report -> vm.exportMonthlyReportCsv(report) },
+                onExportPdf = { report -> vm.exportMonthlyReportPdf(report) },
+                onBack = { overlay = OverlayRoute.NONE }
+            )
+            return
+        }
+        OverlayRoute.GOALS_BUDGETS -> {
+            GoalsBudgetsScreen(
+                state = state,
+                snackbarHostState = snackbarHostState,
+                onSaveGoal = { vm.saveSavingGoal(it) },
+                onDeleteGoal = { vm.deleteSavingGoal(it) },
+                onSaveBudget = { catId, mk, limit -> vm.saveCategoryBudget(catId, mk, limit) },
+                onDeleteBudget = { vm.deleteCategoryBudget(it) },
+                onBack = { overlay = OverlayRoute.NONE }
+            )
+            return
+        }
+        OverlayRoute.RECURRING_BILLS -> {
+            RecurringBillsScreen(
+                state = state,
+                snackbarHostState = snackbarHostState,
+                onSaveBill = { vm.saveRecurringBill(it) },
+                onMarkPaid = { id, mk -> vm.markRecurringBillPaid(id, mk) },
+                onDeleteBill = { vm.deleteRecurringBill(it) },
+                onBack = { overlay = OverlayRoute.NONE }
+            )
+            return
+        }
         OverlayRoute.NONE -> Unit
     }
 
@@ -229,16 +320,39 @@ private fun LifeLedgerRootScaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             containerColor = MaterialTheme.colorScheme.background,
             floatingActionButton = {
-                FloatingActionButton(
-                    onClick = { quickAddMode = QuickAddMode.MENU },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("quick_add_fab")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Add,
-                        contentDescription = "Tambah cepat transaksi atau aktivitas"
-                    )
+                    SmallFloatingActionButton(
+                        onClick = {
+                            val hasPerm = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasPerm) showVoiceInput = true
+                            else audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        },
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.testTag("voice_input_fab")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Mic,
+                            contentDescription = "Catat transaksi cepat via suara"
+                        )
+                    }
+                    FloatingActionButton(
+                        onClick = { quickAddMode = QuickAddMode.MENU },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.testTag("quick_add_fab")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = "Tambah cepat transaksi atau aktivitas"
+                        )
+                    }
                 }
             },
             bottomBar = {
@@ -308,6 +422,11 @@ private fun LifeLedgerRootScaffold(
                                 vm.setThemeMode(if (isDarkActive) ThemeMode.LIGHT else ThemeMode.DARK)
                             },
                             onOpenSettings = { overlay = OverlayRoute.SETTINGS },
+                            onOpenGlobalSearch = { showGlobalSearch = true },
+                            onOpenDailySummary = { showDailySummary = true },
+                            onOpenMonthlyReport = { overlay = OverlayRoute.MONTHLY_REPORT },
+                            onOpenRecurringBills = { overlay = OverlayRoute.RECURRING_BILLS },
+                            onMarkBillPaid = { id, mk -> vm.markRecurringBillPaid(id, mk) },
                             onNavigateFinance = { sub ->
                                 financeSubTab = sub
                                 currentTab = MainTab.FINANCE
@@ -348,7 +467,14 @@ private fun LifeLedgerRootScaffold(
                             onUpdateInvestmentPrice = { asset, newUnitPrice -> vm.updateInvestmentPrice(asset, newUnitPrice) },
                             onDeleteInvestment = { vm.deleteInvestment(it) },
                             onManageAccounts = { overlay = OverlayRoute.MANAGE_ACCOUNTS },
-                            onManageCategories = { overlay = OverlayRoute.MANAGE_CATEGORIES }
+                            onManageCategories = { overlay = OverlayRoute.MANAGE_CATEGORIES },
+                            onOpenMonthlyReport = { overlay = OverlayRoute.MONTHLY_REPORT },
+                            onOpenGoalsBudgets = { overlay = OverlayRoute.GOALS_BUDGETS },
+                            onOpenRecurringBills = { overlay = OverlayRoute.RECURRING_BILLS },
+                            onSaveCustomerNote = { name, phone, note -> vm.saveCustomerNote(name, phone, note) },
+                            onShowToast = { msg -> vm.showInfoToast(msg) },
+                            unlockedModules = unlockedModules,
+                            onUnlockModule = { key -> unlockedModules = unlockedModules + key }
                         )
                         MainTab.ACTIVITY -> ActivityScreen(
                             state = state,
@@ -371,28 +497,92 @@ private fun LifeLedgerRootScaffold(
                             },
                             onDeleteHabit = { vm.deleteHabit(it) }
                         )
-                        MainTab.JOURNAL -> JournalScreen(
-                            state = state,
-                            onSaveJournal = { id, date, title, content, gratitude, mood, tags ->
-                                vm.saveJournal(id, date, title, content, gratitude, mood, tags)
-                            },
-                            onDeleteJournal = { vm.deleteJournal(it) }
-                        )
+                        MainTab.JOURNAL -> {
+                            val isJournalLocked = state.prefs.lockJournal &&
+                                state.prefs.pinHash.isNotBlank() &&
+                                "JOURNAL" !in unlockedModules
+                            if (isJournalLocked) {
+                                AppLockGateScreen(
+                                    pinHash = state.prefs.pinHash,
+                                    pinSalt = state.prefs.pinSalt,
+                                    biometricEnabled = state.prefs.isBiometricEnabled,
+                                    title = "Jurnal Terkunci",
+                                    subtitle = "Verifikasi PIN / Sidik Jari untuk membuka jurnal pribadi",
+                                    onUnlocked = { unlockedModules = unlockedModules + "JOURNAL" },
+                                    onCancel = { currentTab = MainTab.HOME }
+                                )
+                            } else {
+                                JournalScreen(
+                                    state = state,
+                                    onSaveJournal = { id, date, title, content, gratitude, mood, tags ->
+                                        vm.saveJournal(id, date, title, content, gratitude, mood, tags)
+                                    },
+                                    onDeleteJournal = { vm.deleteJournal(it) },
+                                    onExportJournals = { entries, slug, asMd ->
+                                        vm.exportJournals(entries, slug, asMd)
+                                    },
+                                    onImportJournals = { uri -> vm.importJournals(uri) }
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    if (quickAddMode != null || editingTransaction != null) {
+    if (showGlobalSearch) {
+        GlobalSearchSheet(
+            state = state,
+            onJumpFinance = { subTab ->
+                financeSubTab = subTab
+                currentTab = MainTab.FINANCE
+            },
+            onJumpJournal = { currentTab = MainTab.JOURNAL },
+            onDismiss = { showGlobalSearch = false }
+        )
+    }
+
+    if (showDailySummary) {
+        DailySummarySheet(
+            state = state,
+            onInsertToJournal = { summary ->
+                vm.insertDailySummaryToJournal(summary)
+                showDailySummary = false
+            },
+            onCopied = { vm.showInfoToast("Rekap hari ini disalin.") },
+            onDismiss = { showDailySummary = false }
+        )
+    }
+
+    if (showVoiceInput) {
+        VoiceInputDialog(
+            accounts = state.finance.accounts,
+            onResult = { parsed ->
+                showVoiceInput = false
+                transactionPrefill = TransactionPrefill(
+                    type = parsed.type,
+                    amount = parsed.amount,
+                    title = parsed.title,
+                    accountId = parsed.matchedAccountId,
+                    note = "Dari suara: \"${parsed.rawTranscript}\""
+                )
+            },
+            onDismiss = { showVoiceInput = false }
+        )
+    }
+
+    if (quickAddMode != null || editingTransaction != null || transactionPrefill != null) {
         QuickAddSheet(
             state = state,
             initialMode = quickAddMode ?: QuickAddMode.TRANSACTION,
             editingTransaction = editingTransaction,
+            transactionPrefill = transactionPrefill,
             vm = vm,
             onDismiss = {
                 quickAddMode = null
                 editingTransaction = null
+                transactionPrefill = null
             }
         )
     }

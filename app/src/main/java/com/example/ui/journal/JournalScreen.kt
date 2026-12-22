@@ -21,13 +21,21 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Save
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import com.example.data.local.entity.JournalEntryEntity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,9 +71,21 @@ fun JournalScreen(
         tags: String
     ) -> Unit,
     onDeleteJournal: (Long) -> Unit,
+    onExportJournals: (entries: List<JournalEntryEntity>, labelSlug: String, asMarkdown: Boolean) -> Unit,
+    onImportJournals: (Uri) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedDate by remember { mutableStateOf(todayIsoDate()) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    val currentMonthKey = selectedDate.take(7)
+    val monthEntries = remember(state.life.journals, currentMonthKey) {
+        state.life.journals.filter { it.entryDate.startsWith(currentMonthKey) }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportJournals(uri)
+    }
     val currentEntry = state.life.journals.firstOrNull { it.entryDate == selectedDate }
 
     var title by remember { mutableStateOf("") }
@@ -91,17 +111,72 @@ fun JournalScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                Column {
-                    Text(
-                        text = "Jurnal Harian",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Ruang refleksi pribadi tersimpan lokal per tanggal",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Jurnal Harian",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "Ruang refleksi pribadi tersimpan lokal per tanggal",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.testTag("journal_menu_button")
+                        ) {
+                            Icon(Icons.Outlined.MoreVert, contentDescription = "Menu export dan import jurnal")
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Export Bulan Ini (.txt)") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onExportJournals(monthEntries, currentMonthKey, false)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Export Bulan Ini (.md)") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onExportJournals(monthEntries, currentMonthKey, true)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Export Semua (.txt)") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onExportJournals(state.life.journals, "semua", false)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Export Semua (.md)") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onExportJournals(state.life.journals, "semua", true)
+                                }
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Import (.txt / .md)") },
+                                onClick = {
+                                    menuExpanded = false
+                                    importLauncher.launch(arrayOf("text/plain", "text/markdown", "*/*"))
+                                }
+                            )
+                        }
+                    }
                 }
             }
 

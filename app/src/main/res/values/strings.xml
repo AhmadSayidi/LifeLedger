@@ -5,4 +5,8 @@
     <string name="widget_ledgy_desc">Maskot Ledgy, streak harian ala Duolingo, 7 hari progress &amp; tombol cek cepat.</string>
     <string name="widget_finance_label">LifeLedger: Quick Keuangan</string>
     <string name="widget_finance_desc">Ringkasan saldo Pribadi &amp; Bisnis Pulsa dengan pintasan + Transaksi &amp; + Pulsa.</string>
+    <string name="widget_daily_budget_label">LifeLedger: Limit Jajan Harian</string>
+    <string name="widget_daily_budget_desc">Sisa jatah uang aman harian dari anggaran bulanan dibagi sisa hari.</string>
+    <string name="widget_minimal_label">LifeLedger: Minimalis 1 Baris</string>
+    <string name="widget_minimal_desc">Mode hemat baterai tipis berisi saldo ringkas dan tombol + cepat (aktifkan di Pengaturan).</string>
 </resources>

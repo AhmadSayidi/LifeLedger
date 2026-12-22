@@ -35,6 +35,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.TextButton
 import com.example.security.BiometricAuthHelper
 import com.example.security.PinHasher
 
@@ -43,8 +45,14 @@ fun AppLockGateScreen(
     pinHash: String,
     pinSalt: String,
     biometricEnabled: Boolean,
-    onUnlocked: () -> Unit
+    onUnlocked: () -> Unit,
+    title: String = "LifeLedger Terkunci",
+    subtitle: String = "Masukkan 6 digit PIN Anda",
+    onCancel: (() -> Unit)? = null
 ) {
+    if (onCancel != null) {
+        BackHandler { onCancel() }
+    }
     val context = LocalContext.current
     var enteredPin by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -85,20 +93,20 @@ fun AppLockGateScreen(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Lock,
-                    contentDescription = "Aplikasi terkunci",
+                    contentDescription = "Modul terkunci",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(30.dp)
                 )
             }
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "LifeLedger Terkunci",
+                text = title,
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Masukkan 6 digit PIN Anda",
+                text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -228,6 +236,15 @@ fun AppLockGateScreen(
                     Icon(Icons.Outlined.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
                     Text("Gunakan Sidik Jari")
+                }
+            }
+            if (onCancel != null) {
+                Spacer(Modifier.height(10.dp))
+                TextButton(
+                    onClick = onCancel,
+                    modifier = Modifier.testTag("lock_cancel_button")
+                ) {
+                    Text("Kembali")
                 }
             }
         }

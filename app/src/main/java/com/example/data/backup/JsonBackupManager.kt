@@ -37,7 +37,11 @@ data class BackupPayload(
     val schedules: List<ScheduleEntity> = emptyList(),
     val habits: List<HabitEntity> = emptyList(),
     val habitLogs: List<HabitLogEntity> = emptyList(),
-    val journalEntries: List<JournalEntryEntity> = emptyList()
+    val journalEntries: List<JournalEntryEntity> = emptyList(),
+    val customerNotes: List<com.example.data.local.entity.CustomerNoteEntity> = emptyList(),
+    val savingGoals: List<com.example.data.local.entity.SavingGoalEntity> = emptyList(),
+    val categoryBudgets: List<com.example.data.local.entity.CategoryBudgetEntity> = emptyList(),
+    val recurringBills: List<com.example.data.local.entity.RecurringBillEntity> = emptyList()
 )
 
 data class BackupSummary(
@@ -57,46 +61,59 @@ class JsonBackupManager(
 
     private val adapter = moshi.adapter(BackupPayload::class.java).indent("  ")
 
+    suspend fun buildBackupJson(): Pair<String, BackupSummary> = withContext(Dispatchers.IO) {
+        val payload = BackupPayload(
+            accounts = db.accountDao().getAllAccountsOnce(),
+            categories = db.categoryDao().getAllCategoriesOnce(),
+            transactions = db.transactionDao().getAllOnce(),
+            pulsaTransactions = db.pulsaTransactionDao().getAllOnce(),
+            debts = db.debtDao().getAllOnce(),
+            debtPayments = db.debtPaymentDao().getAllOnce(),
+            investments = db.investmentDao().getAllOnce(),
+            moodLogs = db.moodLogDao().getAllOnce(),
+            activityLogs = db.activityLogDao().getAllOnce(),
+            schedules = db.scheduleDao().getAllOnce(),
+            habits = db.habitDao().getAllHabitsOnce(),
+            habitLogs = db.habitDao().getAllLogsOnce(),
+            journalEntries = db.journalDao().getAllOnce(),
+            customerNotes = db.customerNoteDao().getAllOnce(),
+            savingGoals = db.savingGoalDao().getAllOnce(),
+            categoryBudgets = db.categoryBudgetDao().getAllOnce(),
+            recurringBills = db.recurringBillDao().getAllOnce()
+        )
+        val json = adapter.toJson(payload)
+        val summary = BackupSummary(
+            accountCount = payload.accounts.size,
+            transactionCount = payload.transactions.size,
+            pulsaCount = payload.pulsaTransactions.size,
+            totalRecords = payload.accounts.size +
+                payload.categories.size +
+                payload.transactions.size +
+                payload.pulsaTransactions.size +
+                payload.debts.size +
+                payload.investments.size +
+                payload.moodLogs.size +
+                payload.activityLogs.size +
+                payload.schedules.size +
+                payload.habits.size +
+                payload.habitLogs.size +
+                payload.journalEntries.size +
+                payload.customerNotes.size +
+                payload.savingGoals.size +
+                payload.categoryBudgets.size +
+                payload.recurringBills.size
+        )
+        json to summary
+    }
+
     suspend fun exportToUri(uri: Uri): Result<BackupSummary> = withContext(Dispatchers.IO) {
         runCatching {
-            val payload = BackupPayload(
-                accounts = db.accountDao().getAllAccountsOnce(),
-                categories = db.categoryDao().getAllCategoriesOnce(),
-                transactions = db.transactionDao().getAllOnce(),
-                pulsaTransactions = db.pulsaTransactionDao().getAllOnce(),
-                debts = db.debtDao().getAllOnce(),
-                debtPayments = db.debtPaymentDao().getAllOnce(),
-                investments = db.investmentDao().getAllOnce(),
-                moodLogs = db.moodLogDao().getAllOnce(),
-                activityLogs = db.activityLogDao().getAllOnce(),
-                schedules = db.scheduleDao().getAllOnce(),
-                habits = db.habitDao().getAllHabitsOnce(),
-                habitLogs = db.habitDao().getAllLogsOnce(),
-                journalEntries = db.journalDao().getAllOnce()
-            )
-            val json = adapter.toJson(payload)
+            val (json, summary) = buildBackupJson()
             context.contentResolver.openOutputStream(uri)?.use { stream ->
                 stream.write(json.toByteArray(Charsets.UTF_8))
                 stream.flush()
             } ?: error("Tidak dapat menulis file backup.")
-
-            BackupSummary(
-                accountCount = payload.accounts.size,
-                transactionCount = payload.transactions.size,
-                pulsaCount = payload.pulsaTransactions.size,
-                totalRecords = payload.accounts.size +
-                    payload.categories.size +
-                    payload.transactions.size +
-                    payload.pulsaTransactions.size +
-                    payload.debts.size +
-                    payload.investments.size +
-                    payload.moodLogs.size +
-                    payload.activityLogs.size +
-                    payload.schedules.size +
-                    payload.habits.size +
-                    payload.habitLogs.size +
-                    payload.journalEntries.size
-            )
+            summary
         }
     }
 
@@ -122,6 +139,10 @@ class JsonBackupManager(
                 db.activityLogDao().deleteAll()
                 db.scheduleDao().deleteAll()
                 db.journalDao().deleteAll()
+                db.customerNoteDao().deleteAll()
+                db.savingGoalDao().deleteAll()
+                db.categoryBudgetDao().deleteAll()
+                db.recurringBillDao().deleteAll()
                 db.categoryDao().deleteAll()
                 db.accountDao().deleteAll()
 
@@ -139,6 +160,10 @@ class JsonBackupManager(
                 if (payload.habits.isNotEmpty()) db.habitDao().insertHabits(payload.habits)
                 if (payload.habitLogs.isNotEmpty()) db.habitDao().insertLogs(payload.habitLogs)
                 if (payload.journalEntries.isNotEmpty()) db.journalDao().insertAll(payload.journalEntries)
+                if (payload.customerNotes.isNotEmpty()) db.customerNoteDao().insertAll(payload.customerNotes)
+                if (payload.savingGoals.isNotEmpty()) db.savingGoalDao().insertAll(payload.savingGoals)
+                if (payload.categoryBudgets.isNotEmpty()) db.categoryBudgetDao().insertAll(payload.categoryBudgets)
+                if (payload.recurringBills.isNotEmpty()) db.recurringBillDao().insertAll(payload.recurringBills)
             }
 
             BackupSummary(
@@ -156,7 +181,11 @@ class JsonBackupManager(
                     payload.schedules.size +
                     payload.habits.size +
                     payload.habitLogs.size +
-                    payload.journalEntries.size
+                    payload.journalEntries.size +
+                    payload.customerNotes.size +
+                    payload.savingGoals.size +
+                    payload.categoryBudgets.size +
+                    payload.recurringBills.size
             )
         }
     }

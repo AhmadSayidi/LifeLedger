@@ -33,5 +33,15 @@ object WidgetUpdater {
         }.onFailure {
             Log.w("WidgetUpdater", "Failed to update QuickFinanceWidget: ${it.message}")
         }
+        runCatching {
+            DailyBudgetWidget().updateAll(appContext)
+        }.onFailure {
+            Log.w("WidgetUpdater", "Failed to update DailyBudgetWidget: ${it.message}")
+        }
+        runCatching {
+            MinimalBalanceWidget().updateAll(appContext)
+        }.onFailure {
+            Log.w("WidgetUpdater", "Failed to update MinimalBalanceWidget: ${it.message}")
+        }
     }
 }

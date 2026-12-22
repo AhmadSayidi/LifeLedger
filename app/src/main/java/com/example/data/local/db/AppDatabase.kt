@@ -7,7 +7,9 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import com.example.data.local.dao.AccountDao
 import com.example.data.local.dao.ActivityLogDao
+import com.example.data.local.dao.CategoryBudgetDao
 import com.example.data.local.dao.CategoryDao
+import com.example.data.local.dao.CustomerNoteDao
 import com.example.data.local.dao.DebtDao
 import com.example.data.local.dao.DebtPaymentDao
 import com.example.data.local.dao.HabitDao
@@ -15,11 +17,15 @@ import com.example.data.local.dao.InvestmentDao
 import com.example.data.local.dao.JournalDao
 import com.example.data.local.dao.MoodLogDao
 import com.example.data.local.dao.PulsaTransactionDao
+import com.example.data.local.dao.RecurringBillDao
+import com.example.data.local.dao.SavingGoalDao
 import com.example.data.local.dao.ScheduleDao
 import com.example.data.local.dao.TransactionDao
 import com.example.data.local.entity.AccountEntity
 import com.example.data.local.entity.ActivityLogEntity
+import com.example.data.local.entity.CategoryBudgetEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.CustomerNoteEntity
 import com.example.data.local.entity.DebtEntity
 import com.example.data.local.entity.DebtPaymentEntity
 import com.example.data.local.entity.HabitEntity
@@ -28,6 +34,8 @@ import com.example.data.local.entity.InvestmentEntity
 import com.example.data.local.entity.JournalEntryEntity
 import com.example.data.local.entity.MoodLogEntity
 import com.example.data.local.entity.PulsaTransactionEntity
+import com.example.data.local.entity.RecurringBillEntity
+import com.example.data.local.entity.SavingGoalEntity
 import com.example.data.local.entity.ScheduleEntity
 import com.example.data.local.entity.TransactionEntity
 
@@ -45,9 +53,13 @@ import com.example.data.local.entity.TransactionEntity
         ScheduleEntity::class,
         HabitEntity::class,
         HabitLogEntity::class,
-        JournalEntryEntity::class
+        JournalEntryEntity::class,
+        CustomerNoteEntity::class,
+        SavingGoalEntity::class,
+        CategoryBudgetEntity::class,
+        RecurringBillEntity::class
     ],
-    version = 5,
+    version = 7,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -64,6 +76,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun scheduleDao(): ScheduleDao
     abstract fun habitDao(): HabitDao
     abstract fun journalDao(): JournalDao
+    abstract fun customerNoteDao(): CustomerNoteDao
+    abstract fun savingGoalDao(): SavingGoalDao
+    abstract fun categoryBudgetDao(): CategoryBudgetDao
+    abstract fun recurringBillDao(): RecurringBillDao
 
     companion object {
         const val DB_NAME = "lifeledger.db"
@@ -136,13 +152,85 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `customer_notes` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `customerKey` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `phoneNumber` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_customer_notes_customerKey` ON `customer_notes` (`customerKey`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `saving_goals` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `targetAmount` INTEGER NOT NULL,
+                        `currentAmount` INTEGER NOT NULL,
+                        `targetDate` INTEGER,
+                        `note` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_saving_goals_targetDate` ON `saving_goals` (`targetDate`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `category_budgets` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `categoryId` INTEGER NOT NULL,
+                        `monthKey` TEXT NOT NULL,
+                        `limitAmount` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_category_budgets_categoryId_monthKey` ON `category_budgets` (`categoryId`, `monthKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_category_budgets_monthKey` ON `category_budgets` (`monthKey`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `recurring_bills` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `amount` INTEGER NOT NULL,
+                        `dueDayOfMonth` INTEGER NOT NULL,
+                        `categoryId` INTEGER,
+                        `lastPaidMonthKey` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `isActive` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_recurring_bills_dueDayOfMonth` ON `recurring_bills` (`dueDayOfMonth`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_recurring_bills_isActive` ON `recurring_bills` (`isActive`)")
+            }
+        }
+
+        val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN receiptPath TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun build(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
         }

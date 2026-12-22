@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Balance
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
@@ -38,6 +39,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollableTabRow
@@ -61,6 +63,7 @@ import com.example.core.model.AccountType
 import com.example.core.model.CategoryKind
 import com.example.core.util.IconColorCatalog
 import com.example.core.util.formatRupiah
+import com.example.core.util.formatSignedRupiah
 import com.example.data.local.entity.AccountEntity
 import com.example.data.local.entity.CategoryEntity
 import com.example.ui.components.IconCircleBadge
@@ -69,6 +72,7 @@ import com.example.ui.components.PrivacyAmountText
 import com.example.ui.components.StatusPill
 import com.example.ui.state.LifeLedgerViewModel
 import com.example.ui.state.MainUiState
+import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MoneyMediumStyle
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -82,6 +86,7 @@ fun ManageAccountsScreen(
     var editing by remember { mutableStateOf<AccountEntity?>(null) }
     var showDialog by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<AccountEntity?>(null) }
+    var reconcileTarget by remember { mutableStateOf<Pair<AccountEntity, Long>?>(null) }
     var filterTab by remember { mutableIntStateOf(0) }
     val balanceMap = state.finance.balances.accountBalances.associate { it.account.id to it.balance }
 
@@ -165,6 +170,17 @@ fun ManageAccountsScreen(
                                     }
                                 }
                             }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { reconcileTarget = acc to activeBalance },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("reconcile_account_btn_${acc.id}")
+                            ) {
+                                Icon(Icons.Outlined.Balance, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Cek / Sesuaikan Saldo")
+                            }
                         }
                     }
                 }
@@ -240,6 +256,66 @@ fun ManageAccountsScreen(
                 ) { Text("Hapus") }
             },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Batal") } }
+        )
+    }
+
+    reconcileTarget?.let { (acc, currentBal) ->
+        val semantic = LocalSemanticColors.current
+        var actualInput by remember(acc) { mutableStateOf(currentBal.toString()) }
+        val actualBal = actualInput.filter { it.isDigit() || it == '-' }.toLongOrNull()
+        val diff = actualBal?.minus(currentBal)
+
+        AlertDialog(
+            onDismissRequest = { reconcileTarget = null },
+            title = { Text("Sesuaikan Saldo • ${acc.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Saldo di aplikasi: ${formatRupiah(currentBal)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = actualInput,
+                        onValueChange = { actualInput = it.filter { ch -> ch.isDigit() || ch == '-' } },
+                        label = { Text("Saldo asli saat ini (Rp)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("reconcile_actual_input")
+                    )
+                    if (diff != null) {
+                        val infoText = when {
+                            diff == 0L -> "Saldo sudah cocok! Tidak perlu transaksi penyesuaian."
+                            diff > 0L -> "Selisih: ${formatSignedRupiah(diff)} → Dicatat sebagai Pemasukan \"Penyesuaian Saldo\""
+                            else -> "Selisih: ${formatSignedRupiah(diff)} → Dicatat sebagai Pengeluaran \"Penyesuaian Saldo\""
+                        }
+                        Text(
+                            text = infoText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when {
+                                diff == 0L -> MaterialTheme.colorScheme.onSurfaceVariant
+                                diff > 0L -> semantic.income
+                                else -> semantic.expense
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (actualBal != null) {
+                            vm.reconcileAccountBalance(acc, currentBal, actualBal)
+                        }
+                        reconcileTarget = null
+                    },
+                    enabled = actualBal != null && diff != 0L,
+                    modifier = Modifier.testTag("reconcile_confirm_btn")
+                ) { Text("Sesuaikan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { reconcileTarget = null }) { Text("Batal") }
+            }
         )
     }
 }

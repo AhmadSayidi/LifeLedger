@@ -9,7 +9,9 @@ import com.example.core.util.todayIsoDate
 import com.example.data.local.db.AppDatabase
 import com.example.data.local.entity.AccountEntity
 import com.example.data.local.entity.ActivityLogEntity
+import com.example.data.local.entity.CategoryBudgetEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.CustomerNoteEntity
 import com.example.data.local.entity.DebtEntity
 import com.example.data.local.entity.DebtPaymentEntity
 import com.example.data.local.entity.HabitEntity
@@ -18,6 +20,8 @@ import com.example.data.local.entity.InvestmentEntity
 import com.example.data.local.entity.JournalEntryEntity
 import com.example.data.local.entity.MoodLogEntity
 import com.example.data.local.entity.PulsaTransactionEntity
+import com.example.data.local.entity.RecurringBillEntity
+import com.example.data.local.entity.SavingGoalEntity
 import com.example.data.local.entity.ScheduleEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.domain.usecase.HabitStreakCalculator
@@ -605,5 +609,69 @@ class LifeLedgerRepository(private val db: AppDatabase) {
     fun observeJournalByDate(isoDate: String): Flow<JournalEntryEntity?> = db.journalDao().observeByDate(isoDate)
     suspend fun saveJournalEntry(entry: JournalEntryEntity): Long =
         db.journalDao().upsert(entry.copy(updatedAt = System.currentTimeMillis()))
+    suspend fun importJournalEntries(entries: List<JournalEntryEntity>) {
+        if (entries.isEmpty()) return
+        db.journalDao().insertAll(entries.map { it.copy(updatedAt = System.currentTimeMillis()) })
+    }
     suspend fun deleteJournalEntry(id: Long) = db.journalDao().deleteById(id)
+
+    // --- Catatan Cepat Pelanggan ---
+    val allCustomerNotes: Flow<List<CustomerNoteEntity>> = db.customerNoteDao().observeAll()
+    suspend fun saveCustomerNote(displayName: String, phoneNumber: String, note: String) {
+        val cleanPhone = sanitizeIndonesianPhone(phoneNumber)
+        val key = if (cleanPhone.isNotBlank()) "ph:$cleanPhone" else "nm:${displayName.trim().lowercase()}"
+        if (key == "nm:") return
+        val existing = db.customerNoteDao().getByKey(key)
+        if (note.trim().isEmpty()) {
+            existing?.let { db.customerNoteDao().deleteById(it.id) }
+            return
+        }
+        db.customerNoteDao().upsert(
+            CustomerNoteEntity(
+                id = existing?.id ?: 0L,
+                customerKey = key,
+                displayName = displayName.trim(),
+                phoneNumber = cleanPhone,
+                note = note.trim(),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+    suspend fun deleteCustomerNote(id: Long) = db.customerNoteDao().deleteById(id)
+
+    // --- Target Tabungan ---
+    val allSavingGoals: Flow<List<SavingGoalEntity>> = db.savingGoalDao().observeAll()
+    suspend fun saveSavingGoal(goal: SavingGoalEntity): Long =
+        if (goal.id == 0L) db.savingGoalDao().insert(goal)
+        else {
+            db.savingGoalDao().update(goal.copy(updatedAt = System.currentTimeMillis()))
+            goal.id
+        }
+    suspend fun deleteSavingGoal(id: Long) = db.savingGoalDao().deleteById(id)
+
+    // --- Anggaran per Kategori ---
+    val allCategoryBudgets: Flow<List<CategoryBudgetEntity>> = db.categoryBudgetDao().observeAll()
+    suspend fun saveCategoryBudget(categoryId: Long, monthKey: String, limitAmount: Long) {
+        db.categoryBudgetDao().upsert(
+            CategoryBudgetEntity(
+                categoryId = categoryId,
+                monthKey = monthKey,
+                limitAmount = limitAmount.coerceAtLeast(0L),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+    suspend fun deleteCategoryBudget(id: Long) = db.categoryBudgetDao().deleteById(id)
+
+    // --- Tagihan Rutin (Recurring) ---
+    val allRecurringBills: Flow<List<RecurringBillEntity>> = db.recurringBillDao().observeAll()
+    suspend fun saveRecurringBill(bill: RecurringBillEntity): Long =
+        if (bill.id == 0L) db.recurringBillDao().insert(bill)
+        else {
+            db.recurringBillDao().update(bill)
+            bill.id
+        }
+    suspend fun markRecurringBillPaid(id: Long, monthKey: String) =
+        db.recurringBillDao().markPaidForMonth(id, monthKey)
+    suspend fun deleteRecurringBill(id: Long) = db.recurringBillDao().deleteById(id)
 }

@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.core.model.AccentPalette
+import com.example.core.model.FontScaleOption
 import com.example.core.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -28,7 +30,21 @@ data class UserPreferences(
     val journalReminderEnabled: Boolean = false,
     val journalReminderTime: String = "21:00",
     val widgetMaskBalances: Boolean = false,
-    val lastBackupAt: Long = 0L
+    val lastBackupAt: Long = 0L,
+    val autoBackupMode: String = "OFF", // "OFF", "DAILY", "WEEKLY"
+    val lastAutoBackupAt: Long = 0L,
+    val lastAutoBackupPath: String = "",
+    val goalsBudgetEnabled: Boolean = false,
+    val recurringBillsEnabled: Boolean = false,
+    val lockInvestments: Boolean = false,
+    val lockDebts: Boolean = false,
+    val lockJournal: Boolean = false,
+    val accentPalette: AccentPalette = AccentPalette.EMERALD,
+    val fontScale: FontScaleOption = FontScaleOption.NORMAL,
+    val dailySummaryNotifEnabled: Boolean = false,
+    val minimalWidgetEnabled: Boolean = false,
+    val wishlistCalcEnabled: Boolean = false,
+    val backupShareSheetEnabled: Boolean = false
 )
 
 class UserPreferencesStore(private val context: Context) {
@@ -45,6 +61,20 @@ class UserPreferencesStore(private val context: Context) {
         val JOURNAL_REMINDER_TIME = stringPreferencesKey("journal_reminder_time")
         val WIDGET_MASK_BALANCES = booleanPreferencesKey("widget_mask_balances")
         val LAST_BACKUP_AT = longPreferencesKey("last_backup_at")
+        val AUTO_BACKUP_MODE = stringPreferencesKey("auto_backup_mode")
+        val LAST_AUTO_BACKUP_AT = longPreferencesKey("last_auto_backup_at")
+        val LAST_AUTO_BACKUP_PATH = stringPreferencesKey("last_auto_backup_path")
+        val GOALS_BUDGET_ENABLED = booleanPreferencesKey("goals_budget_enabled")
+        val RECURRING_BILLS_ENABLED = booleanPreferencesKey("recurring_bills_enabled")
+        val LOCK_INVESTMENTS = booleanPreferencesKey("lock_investments")
+        val LOCK_DEBTS = booleanPreferencesKey("lock_debts")
+        val LOCK_JOURNAL = booleanPreferencesKey("lock_journal")
+        val ACCENT_PALETTE = stringPreferencesKey("accent_palette")
+        val FONT_SCALE = stringPreferencesKey("font_scale")
+        val DAILY_SUMMARY_NOTIF = booleanPreferencesKey("daily_summary_notif")
+        val MINIMAL_WIDGET_ENABLED = booleanPreferencesKey("minimal_widget_enabled")
+        val WISHLIST_CALC_ENABLED = booleanPreferencesKey("wishlist_calc_enabled")
+        val BACKUP_SHARE_SHEET_ENABLED = booleanPreferencesKey("backup_share_sheet_enabled")
     }
 
     val preferences: Flow<UserPreferences> = context.lifeLedgerDataStore.data.map { prefs ->
@@ -62,7 +92,21 @@ class UserPreferencesStore(private val context: Context) {
             journalReminderEnabled = prefs[Keys.JOURNAL_REMINDER] ?: false,
             journalReminderTime = prefs[Keys.JOURNAL_REMINDER_TIME] ?: "21:00",
             widgetMaskBalances = prefs[Keys.WIDGET_MASK_BALANCES] ?: false,
-            lastBackupAt = prefs[Keys.LAST_BACKUP_AT] ?: 0L
+            lastBackupAt = prefs[Keys.LAST_BACKUP_AT] ?: 0L,
+            autoBackupMode = prefs[Keys.AUTO_BACKUP_MODE] ?: "OFF",
+            lastAutoBackupAt = prefs[Keys.LAST_AUTO_BACKUP_AT] ?: 0L,
+            lastAutoBackupPath = prefs[Keys.LAST_AUTO_BACKUP_PATH] ?: "",
+            goalsBudgetEnabled = prefs[Keys.GOALS_BUDGET_ENABLED] ?: false,
+            recurringBillsEnabled = prefs[Keys.RECURRING_BILLS_ENABLED] ?: false,
+            lockInvestments = prefs[Keys.LOCK_INVESTMENTS] ?: false,
+            lockDebts = prefs[Keys.LOCK_DEBTS] ?: false,
+            lockJournal = prefs[Keys.LOCK_JOURNAL] ?: false,
+            accentPalette = AccentPalette.entries.firstOrNull { it.name == prefs[Keys.ACCENT_PALETTE] } ?: AccentPalette.EMERALD,
+            fontScale = FontScaleOption.entries.firstOrNull { it.name == prefs[Keys.FONT_SCALE] } ?: FontScaleOption.NORMAL,
+            dailySummaryNotifEnabled = prefs[Keys.DAILY_SUMMARY_NOTIF] ?: false,
+            minimalWidgetEnabled = prefs[Keys.MINIMAL_WIDGET_ENABLED] ?: false,
+            wishlistCalcEnabled = prefs[Keys.WISHLIST_CALC_ENABLED] ?: false,
+            backupShareSheetEnabled = prefs[Keys.BACKUP_SHARE_SHEET_ENABLED] ?: false
         )
     }
 
@@ -117,5 +161,68 @@ class UserPreferencesStore(private val context: Context) {
 
     suspend fun setLastBackupAt(timestamp: Long) {
         context.lifeLedgerDataStore.edit { it[Keys.LAST_BACKUP_AT] = timestamp }
+    }
+
+    suspend fun setAutoBackupMode(mode: String) {
+        context.lifeLedgerDataStore.edit { it[Keys.AUTO_BACKUP_MODE] = mode }
+    }
+
+    suspend fun recordAutoBackup(timestamp: Long, path: String) {
+        context.lifeLedgerDataStore.edit {
+            it[Keys.LAST_AUTO_BACKUP_AT] = timestamp
+            it[Keys.LAST_AUTO_BACKUP_PATH] = path
+        }
+    }
+
+    suspend fun setGoalsBudgetEnabled(enabled: Boolean) {
+        context.lifeLedgerDataStore.edit { it[Keys.GOALS_BUDGET_ENABLED] = enabled }
+    }
+
+    suspend fun setRecurringBillsEnabled(enabled: Boolean) {
+        context.lifeLedgerDataStore.edit { it[Keys.RECURRING_BILLS_ENABLED] = enabled }
+    }
+
+    suspend fun setLockInvestments(enabled: Boolean) {
+        context.lifeLedgerDataStore.edit { it[Keys.LOCK_INVESTMENTS] = enabled }
+    }
+
+    suspend fun setLockDebts(enabled: Boolean) {
+        context.lifeLedgerDataStore.edit { it[Keys.LOCK_DEBTS] = enabled }
+    }
+
+    suspend fun setLockJournal(enabled: Boolean) {
+        context.lifeLedgerDataStore.edit { it[Keys.LOCK_JOURNAL] = enabled }
+    }
+
+    suspend fun clearModuleLocks() {
+        context.lifeLedgerDataStore.edit {
+            it[Keys.LOCK_INVESTMENTS] = false
+            it[Keys.LOCK_DEBTS] = false
+            it[Keys.LOCK_JOURNAL] = false
+        }
+    }
+
+    suspend fun setAccentPalette(palette: AccentPalette) {
+        context.lifeLedgerDataStore.edit { it[Keys.ACCENT_PALETTE] = palette.name }
+    }
+
+    suspend fun setFontScale(option: FontScaleOption) {
+        context.lifeLedgerDataStore.edit { it[Keys.FONT_SCALE] = option.name }
+    }
+
+    suspend fun setDailySummaryNotifEnabled(enabled: Boolean) {
+        context.lifeLedgerDataStore.edit { it[Keys.DAILY_SUMMARY_NOTIF] = enabled }
+    }
+
+    suspend fun setMinimalWidgetEnabled(enabled: Boolean) {
+        context.lifeLedgerDataStore.edit { it[Keys.MINIMAL_WIDGET_ENABLED] = enabled }
+    }
+
+    suspend fun setWishlistCalcEnabled(enabled: Boolean) {
+        context.lifeLedgerDataStore.edit { it[Keys.WISHLIST_CALC_ENABLED] = enabled }
+    }
+
+    suspend fun setBackupShareSheetEnabled(enabled: Boolean) {
+        context.lifeLedgerDataStore.edit { it[Keys.BACKUP_SHARE_SHEET_ENABLED] = enabled }
     }
 }

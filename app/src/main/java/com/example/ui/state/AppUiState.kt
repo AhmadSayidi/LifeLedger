@@ -2,7 +2,9 @@ package com.example.ui.state
 
 import com.example.data.local.entity.AccountEntity
 import com.example.data.local.entity.ActivityLogEntity
+import com.example.data.local.entity.CategoryBudgetEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.CustomerNoteEntity
 import com.example.data.local.entity.DebtEntity
 import com.example.data.local.entity.DebtPaymentEntity
 import com.example.data.local.entity.HabitEntity
@@ -11,6 +13,8 @@ import com.example.data.local.entity.InvestmentEntity
 import com.example.data.local.entity.JournalEntryEntity
 import com.example.data.local.entity.MoodLogEntity
 import com.example.data.local.entity.PulsaTransactionEntity
+import com.example.data.local.entity.RecurringBillEntity
+import com.example.data.local.entity.SavingGoalEntity
 import com.example.data.local.entity.ScheduleEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.data.preferences.UserPreferences
@@ -24,6 +28,10 @@ data class FinanceSnapshot(
     val debts: List<DebtEntity> = emptyList(),
     val debtPayments: List<DebtPaymentEntity> = emptyList(),
     val investments: List<InvestmentEntity> = emptyList(),
+    val customerNotes: List<CustomerNoteEntity> = emptyList(),
+    val savingGoals: List<SavingGoalEntity> = emptyList(),
+    val categoryBudgets: List<CategoryBudgetEntity> = emptyList(),
+    val recurringBills: List<RecurringBillEntity> = emptyList(),
     val balances: BalanceSummary = BalanceSummary()
 )
 

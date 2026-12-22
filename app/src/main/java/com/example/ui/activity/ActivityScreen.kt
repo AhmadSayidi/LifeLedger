@@ -240,6 +240,14 @@ private fun MoodTabContent(
             }
         }
 
+        item {
+            HabitMoodInsightsCard(
+                habits = state.life.habits,
+                habitLogs = state.life.habitLogs,
+                moods = state.life.moods
+            )
+        }
+
         item { SectionHeader(title = "Riwayat Mood") }
         if (state.life.moods.isEmpty()) {
             item {
@@ -492,6 +500,14 @@ private fun HabitTabContent(
                     )
                 }
             }
+        }
+
+        item {
+            HabitMoodInsightsCard(
+                habits = state.life.habits,
+                habitLogs = state.life.habitLogs,
+                moods = state.life.moods
+            )
         }
 
         // Monthly Calendar Heatmap

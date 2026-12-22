@@ -2,9 +2,14 @@ package com.example.ui.components
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -22,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.AutoGraph
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Handshake
 import androidx.compose.material.icons.outlined.History
@@ -29,9 +36,12 @@ import androidx.compose.material.icons.outlined.Mood
 import androidx.compose.material.icons.outlined.NorthEast
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.SouthWest
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -85,9 +95,29 @@ import com.example.core.util.sanitizeIndonesianPhone
 import com.example.data.local.entity.TransactionEntity
 import com.example.ui.state.LifeLedgerViewModel
 import com.example.ui.state.MainUiState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.example.core.util.ReceiptScanner
+import java.io.File
 import java.util.Calendar
 import java.util.TimeZone
 import kotlin.math.roundToLong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class TransactionPrefill(
+    val type: TransactionType = TransactionType.PENGELUARAN,
+    val amount: Long = 0L,
+    val title: String = "",
+    val accountId: Long? = null,
+    val note: String = ""
+)
 
 enum class QuickAddMode(val label: String) {
     MENU("Pilih Aksi"),
@@ -107,12 +137,16 @@ fun QuickAddSheet(
     state: MainUiState,
     initialMode: QuickAddMode = QuickAddMode.MENU,
     editingTransaction: TransactionEntity? = null,
+    transactionPrefill: TransactionPrefill? = null,
     vm: LifeLedgerViewModel,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var mode by remember(initialMode, editingTransaction?.id) {
-        mutableStateOf(if (editingTransaction != null) QuickAddMode.TRANSACTION else initialMode)
+    var mode by remember(initialMode, editingTransaction?.id, transactionPrefill) {
+        mutableStateOf(
+            if (editingTransaction != null || transactionPrefill != null) QuickAddMode.TRANSACTION
+            else initialMode
+        )
     }
 
     ModalBottomSheet(
@@ -161,6 +195,7 @@ fun QuickAddSheet(
                 QuickAddMode.TRANSACTION -> TransactionForm(
                     state = state,
                     editing = editingTransaction,
+                    prefill = transactionPrefill,
                     vm = vm,
                     onDone = onDismiss
                 )
@@ -214,21 +249,85 @@ private fun QuickActionTile(
 private fun TransactionForm(
     state: MainUiState,
     editing: TransactionEntity?,
+    prefill: TransactionPrefill?,
     vm: LifeLedgerViewModel,
     onDone: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val accounts = state.finance.accounts
-    var type by remember(editing?.id) { mutableStateOf(editing?.type ?: TransactionType.PENGELUARAN) }
+    var type by remember(editing?.id, prefill) { mutableStateOf(editing?.type ?: prefill?.type ?: TransactionType.PENGELUARAN) }
     var transferLabel by remember(editing?.id) { mutableStateOf(editing?.transferLabel ?: TransferLabel.NORMAL) }
-    var title by remember(editing?.id) { mutableStateOf(editing?.title.orEmpty()) }
-    var expression by remember(editing?.id) { mutableStateOf(editing?.amount?.toString().orEmpty()) }
-    var note by remember(editing?.id) { mutableStateOf(editing?.note.orEmpty()) }
+    var title by remember(editing?.id, prefill) { mutableStateOf(editing?.title ?: prefill?.title.orEmpty()) }
+    var expression by remember(editing?.id, prefill) {
+        mutableStateOf(
+            when {
+                editing != null -> editing.amount.toString()
+                prefill != null && prefill.amount > 0L -> prefill.amount.toString()
+                else -> ""
+            }
+        )
+    }
+    var note by remember(editing?.id, prefill) { mutableStateOf(editing?.note ?: prefill?.note.orEmpty()) }
     var occurredAt by remember(editing?.id) { mutableLongStateOf(editing?.occurredAt ?: System.currentTimeMillis()) }
+    var receiptPath by remember(editing?.id) { mutableStateOf(editing?.receiptPath.orEmpty()) }
+    var isScanningReceipt by remember { mutableStateOf(false) }
+    var receiptScanMessage by remember { mutableStateOf<String?>(null) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var showFullReceipt by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
-    var accountId by remember(editing?.id) {
-        mutableLongStateOf(editing?.accountId ?: accounts.firstOrNull()?.id ?: 0L)
+    fun handleReceiptUri(uri: Uri) {
+        isScanningReceipt = true
+        receiptScanMessage = null
+        scope.launch {
+            ReceiptScanner.scanAndSaveReceipt(context, uri)
+                .onSuccess { parsed ->
+                    receiptPath = parsed.savedImagePath
+                    if (parsed.totalAmount > 0L) expression = parsed.totalAmount.toString()
+                    if (parsed.merchantName.isNotBlank() && title.isBlank()) title = parsed.merchantName
+                    receiptScanMessage = buildString {
+                        append("Struk tersimpan")
+                        if (parsed.totalAmount > 0L) append(" • Total: ${formatRupiah(parsed.totalAmount)}")
+                        if (parsed.merchantName.isNotBlank()) append(" • ${parsed.merchantName}")
+                        if (parsed.totalAmount <= 0L && parsed.merchantName.isBlank()) append(" (silakan isi nominal manual)")
+                    }
+                }
+                .onFailure {
+                    receiptScanMessage = "Gagal membaca struk: ${it.localizedMessage ?: "error"}"
+                }
+            isScanningReceipt = false
+        }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        if (success && uri != null) handleReceiptUri(uri)
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val (uri, _) = ReceiptScanner.createTempCameraCaptureUri(context)
+            pendingCameraUri = uri
+            takePictureLauncher.launch(uri)
+        } else {
+            receiptScanMessage = "Izin kamera ditolak. Gunakan tombol Galeri untuk memilih foto."
+        }
+    }
+
+    val galleryPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) handleReceiptUri(uri)
+    }
+
+    var accountId by remember(editing?.id, prefill) {
+        mutableLongStateOf(editing?.accountId ?: prefill?.accountId ?: accounts.firstOrNull()?.id ?: 0L)
     }
     var toAccountId by remember(editing?.id) {
         mutableLongStateOf(editing?.toAccountId ?: accounts.getOrNull(1)?.id ?: accounts.firstOrNull()?.id ?: 0L)
@@ -309,6 +408,25 @@ private fun TransactionForm(
                     label = { Text(lbl.label) }
                 )
             }
+        }
+        androidx.compose.material3.FilledTonalButton(
+            onClick = {
+                transferLabel = TransferLabel.SUNTIK_MODAL
+                val personalAcc = accounts.firstOrNull { it.type == AccountType.PRIBADI }
+                val businessAcc = accounts.firstOrNull { it.type == AccountType.BISNIS }
+                if (personalAcc != null) accountId = personalAcc.id
+                if (businessAcc != null) toAccountId = businessAcc.id
+                adminFeeType = "PERCENT"
+                adminFeeInput = "0.07"
+                if (title.isBlank()) title = "Top-Up Agen Pulsa"
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("tx_preset_topup_pulsa")
+        ) {
+            Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Preset: Top-Up Agen Pulsa (+ ADM 0.07%)")
         }
     }
 
@@ -391,6 +509,144 @@ private fun TransactionForm(
         singleLine = true,
         modifier = Modifier.fillMaxWidth()
     )
+
+    // Optional Receipt Scan & Photo Attachment (ML Kit On-Device OCR)
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Text("Scan / Foto Struk (opsional)", style = MaterialTheme.typography.labelLarge)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                        if (granted) {
+                            val (uri, _) = ReceiptScanner.createTempCameraCaptureUri(context)
+                            pendingCameraUri = uri
+                            takePictureLauncher.launch(uri)
+                        } else {
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    },
+                    enabled = !isScanningReceipt,
+                    modifier = Modifier.weight(1f).testTag("tx_scan_camera_btn")
+                ) {
+                    Icon(Icons.Outlined.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Kamera")
+                }
+                OutlinedButton(
+                    onClick = {
+                        galleryPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    enabled = !isScanningReceipt,
+                    modifier = Modifier.weight(1f).testTag("tx_scan_gallery_btn")
+                ) {
+                    Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Galeri")
+                }
+            }
+            if (isScanningReceipt) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text("Membaca teks struk...", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            receiptScanMessage?.let { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            if (receiptPath.isNotBlank()) {
+                var thumb by remember(receiptPath) { mutableStateOf<android.graphics.Bitmap?>(null) }
+                androidx.compose.runtime.LaunchedEffect(receiptPath) {
+                    thumb = withContext(Dispatchers.IO) {
+                        val f = File(receiptPath)
+                        if (f.exists()) {
+                            val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                            BitmapFactory.decodeFile(f.absolutePath, opts)
+                        } else null
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (thumb != null) {
+                        Image(
+                            bitmap = thumb!!.asImageBitmap(),
+                            contentDescription = "Lampiran foto struk",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showFullReceipt = true }
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Foto struk terlampir", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            "Ketuk gambar untuk memperbesar",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = { receiptPath = ""; receiptScanMessage = null }) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Hapus lampiran", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+    }
+
+    if (showFullReceipt && receiptPath.isNotBlank()) {
+        val fullBmp = remember(receiptPath) {
+            val f = File(receiptPath)
+            if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+        }
+        AlertDialog(
+            onDismissRequest = { showFullReceipt = false },
+            title = { Text("Lampiran Struk") },
+            text = {
+                if (fullBmp != null) {
+                    Image(
+                        bitmap = fullBmp.asImageBitmap(),
+                        contentDescription = "Preview struk penuh",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                    )
+                } else {
+                    Text("File struk tidak ditemukan.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFullReceipt = false }) { Text("Tutup") }
+            }
+        )
+    }
 
     val amount = MoneyExpressionEvaluator.evaluate(expression) ?: 0L
     val parsedRate = if (adminFeeType == "PERCENT") {
@@ -493,7 +749,8 @@ private fun TransactionForm(
                 occurredAt = occurredAt,
                 adminFeeAmount = computedAdminFee,
                 adminFeeType = adminFeeType,
-                adminFeeRate = parsedRate
+                adminFeeRate = parsedRate,
+                receiptPath = receiptPath
             )
             onDone()
         },

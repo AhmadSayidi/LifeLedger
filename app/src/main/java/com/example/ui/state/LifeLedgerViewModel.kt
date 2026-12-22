@@ -1,29 +1,42 @@
 package com.example.ui.state
 
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.di.AppContainer
+import com.example.core.model.AccentPalette
 import com.example.core.model.AccountType
 import com.example.core.model.AssetType
 import com.example.core.model.CategoryKind
 import com.example.core.model.DebtDirection
 import com.example.core.model.DebtStatus
+import com.example.core.model.FontScaleOption
 import com.example.core.model.PulsaSource
 import com.example.core.model.SchedulePriority
 import com.example.core.model.ThemeMode
 import com.example.core.model.TransactionType
 import com.example.core.model.TransferLabel
+import com.example.core.util.DailySummaryBuilder
+import com.example.core.util.DailySummaryData
 import com.example.core.util.formatDateTime
+import com.example.core.util.formatRupiah
 import com.example.core.util.moodEmojiAndLabel
 import com.example.core.util.sanitizeIndonesianPhone
 import com.example.core.util.todayIsoDate
 import com.example.data.backup.BackupSummary
+import com.example.data.export.JournalTextExporter
+import com.example.data.export.MonthlyReportData
+import com.example.data.export.MonthlyReportExporter
 import com.example.data.import_pulsa.PulsaImportReport
 import com.example.data.local.entity.AccountEntity
 import com.example.data.local.entity.ActivityLogEntity
+import com.example.data.local.entity.CategoryBudgetEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.CustomerNoteEntity
 import com.example.data.local.entity.DebtEntity
 import com.example.data.local.entity.DebtPaymentEntity
 import com.example.data.local.entity.HabitEntity
@@ -31,6 +44,8 @@ import com.example.data.local.entity.InvestmentEntity
 import com.example.data.local.entity.JournalEntryEntity
 import com.example.data.local.entity.MoodLogEntity
 import com.example.data.local.entity.PulsaTransactionEntity
+import com.example.data.local.entity.RecurringBillEntity
+import com.example.data.local.entity.SavingGoalEntity
 import com.example.data.local.entity.ScheduleEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.domain.usecase.BalanceCalculator
@@ -38,7 +53,12 @@ import com.example.notification.HabitAlarmScheduler
 import com.example.notification.ScheduleReminderScheduler
 import com.example.security.PinHasher
 import com.example.widget.WidgetUpdater
+import com.example.worker.AutoBackupScheduler
+import com.example.worker.DailySummaryScheduler
+import com.example.worker.RecurringBillReminderScheduler
+import java.io.File
 import kotlin.math.roundToLong
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -49,6 +69,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     private val repo = container.repository
@@ -122,16 +143,43 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         )
     }
 
+    private val phase5Flow = combine(
+        repo.allCustomerNotes,
+        repo.allSavingGoals,
+        repo.allCategoryBudgets,
+        repo.allRecurringBills
+    ) { notes, goals, budgets, bills ->
+        Phase5Bundle(notes, goals, budgets, bills)
+    }
+
     val uiState: StateFlow<MainUiState> = combine(
         financeFlow,
         lifeFlow,
+        phase5Flow,
         prefsStore.preferences
-    ) { finance, life, prefs ->
-        MainUiState(finance = finance, life = life, prefs = prefs, isLoaded = true)
+    ) { finance, life, p5, prefs ->
+        MainUiState(
+            finance = finance.copy(
+                customerNotes = p5.customerNotes,
+                savingGoals = p5.savingGoals,
+                categoryBudgets = p5.categoryBudgets,
+                recurringBills = p5.recurringBills
+            ),
+            life = life,
+            prefs = prefs,
+            isLoaded = true
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = MainUiState()
+    )
+
+    private data class Phase5Bundle(
+        val customerNotes: List<CustomerNoteEntity>,
+        val savingGoals: List<SavingGoalEntity>,
+        val categoryBudgets: List<CategoryBudgetEntity>,
+        val recurringBills: List<RecurringBillEntity>
     )
 
     // --- Preferences ---
@@ -141,6 +189,48 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch {
         prefsStore.setThemeMode(mode)
+    }
+
+    fun setAccentPalette(palette: AccentPalette) = viewModelScope.launch {
+        prefsStore.setAccentPalette(palette)
+    }
+
+    fun setFontScale(option: FontScaleOption) = viewModelScope.launch {
+        prefsStore.setFontScale(option)
+    }
+
+    fun setDailySummaryNotifEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefsStore.setDailySummaryNotifEnabled(enabled)
+        DailySummaryScheduler.applySchedule(container.appContext, enabled)
+        _toastMessage.emit(
+            if (enabled) "Notifikasi Rekap Harian (21:00) diaktifkan."
+            else "Notifikasi Rekap Harian dinonaktifkan."
+        )
+    }
+
+    fun insertDailySummaryToJournal(summary: DailySummaryData) = viewModelScope.launch {
+        val recapText = DailySummaryBuilder.formatAsPlainText(summary)
+        val existing = uiState.value.life.journals.firstOrNull { it.entryDate == summary.isoDate }
+        val newContent = if (existing == null || existing.content.isBlank()) {
+            recapText
+        } else if (existing.content.contains("Rekap Harian LifeLedger")) {
+            existing.content
+        } else {
+            "${existing.content.trim()}\n\n---\n$recapText"
+        }
+        repo.saveJournalEntry(
+            JournalEntryEntity(
+                id = existing?.id ?: 0L,
+                entryDate = summary.isoDate,
+                title = existing?.title?.ifBlank { "Rekap ${summary.displayDate}" } ?: "Rekap ${summary.displayDate}",
+                content = newContent,
+                gratitudeNote = existing?.gratitudeNote.orEmpty(),
+                moodLevel = uiState.value.life.latestMoodToday?.moodLevel ?: existing?.moodLevel,
+                tags = existing?.tags?.ifBlank { "rekap,harian" } ?: "rekap,harian"
+            )
+        )
+        WidgetUpdater.refreshAll(container.appContext)
+        _toastMessage.emit("Rekap harian berhasil dimasukkan ke Jurnal ${summary.isoDate}.")
     }
 
     fun setHabitReminder(enabled: Boolean) = viewModelScope.launch {
@@ -158,6 +248,31 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     fun setWidgetMaskBalances(enabled: Boolean) = viewModelScope.launch {
         prefsStore.setWidgetMaskBalances(enabled)
         WidgetUpdater.refreshAll(container.appContext)
+    }
+
+    fun setMinimalWidgetEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefsStore.setMinimalWidgetEnabled(enabled)
+        WidgetUpdater.refreshAll(container.appContext)
+        _toastMessage.emit(
+            if (enabled) "Widget Minimalis 1 Baris diaktifkan."
+            else "Widget Minimalis 1 Baris dinonaktifkan."
+        )
+    }
+
+    fun setWishlistCalcEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefsStore.setWishlistCalcEnabled(enabled)
+        _toastMessage.emit(
+            if (enabled) "Kalkulator Target Beli Barang diaktifkan."
+            else "Kalkulator Target Beli Barang dinonaktifkan."
+        )
+    }
+
+    fun setBackupShareSheetEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefsStore.setBackupShareSheetEnabled(enabled)
+        _toastMessage.emit(
+            if (enabled) "Tombol Kirim Backup JSON diaktifkan."
+            else "Tombol Kirim Backup JSON dinonaktifkan."
+        )
     }
 
     fun saveNewPin(pin: String) = viewModelScope.launch {
@@ -189,7 +304,138 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
 
     fun removePin() = viewModelScope.launch {
         prefsStore.clearPin()
-        _toastMessage.emit("PIN dan kunci aplikasi dinonaktifkan.")
+        prefsStore.clearModuleLocks()
+        _toastMessage.emit("PIN dan kunci aplikasi/modul dinonaktifkan.")
+    }
+
+    fun setAutoBackupMode(mode: String) = viewModelScope.launch {
+        prefsStore.setAutoBackupMode(mode)
+        AutoBackupScheduler.applySchedule(container.appContext, mode)
+        val msg = when (mode) {
+            "DAILY" -> "Auto-backup harian (22:00) diaktifkan."
+            "WEEKLY" -> "Auto-backup mingguan (Minggu 22:00) diaktifkan."
+            else -> "Auto-backup terjadwal dinonaktifkan."
+        }
+        _toastMessage.emit(msg)
+    }
+
+    fun setGoalsBudgetEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefsStore.setGoalsBudgetEnabled(enabled)
+        _toastMessage.emit(if (enabled) "Modul Tabungan & Anggaran diaktifkan." else "Modul Tabungan & Anggaran disembunyikan.")
+    }
+
+    fun setRecurringBillsEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefsStore.setRecurringBillsEnabled(enabled)
+        RecurringBillReminderScheduler.applySchedule(container.appContext, enabled)
+        _toastMessage.emit(if (enabled) "Pengingat Tagihan Rutin diaktifkan." else "Pengingat Tagihan Rutin dinonaktifkan.")
+    }
+
+    fun setLockInvestments(enabled: Boolean) = viewModelScope.launch {
+        if (enabled && uiState.value.prefs.pinHash.isBlank()) {
+            _toastMessage.emit("Atur PIN 6 digit terlebih dahulu.")
+            return@launch
+        }
+        prefsStore.setLockInvestments(enabled)
+    }
+
+    fun setLockDebts(enabled: Boolean) = viewModelScope.launch {
+        if (enabled && uiState.value.prefs.pinHash.isBlank()) {
+            _toastMessage.emit("Atur PIN 6 digit terlebih dahulu.")
+            return@launch
+        }
+        prefsStore.setLockDebts(enabled)
+    }
+
+    fun setLockJournal(enabled: Boolean) = viewModelScope.launch {
+        if (enabled && uiState.value.prefs.pinHash.isBlank()) {
+            _toastMessage.emit("Atur PIN 6 digit terlebih dahulu.")
+            return@launch
+        }
+        prefsStore.setLockJournal(enabled)
+    }
+
+    // --- Reports Export (CSV / PDF) ---
+    fun exportMonthlyReportCsv(report: MonthlyReportData) = viewModelScope.launch {
+        MonthlyReportExporter.exportCsv(container.appContext, report)
+            .onSuccess { path -> _toastMessage.emit("Laporan CSV tersimpan di $path") }
+            .onFailure { _toastMessage.emit("Gagal export CSV: ${it.localizedMessage ?: "error"}") }
+    }
+
+    fun exportMonthlyReportPdf(report: MonthlyReportData) = viewModelScope.launch {
+        MonthlyReportExporter.exportPdf(container.appContext, report)
+            .onSuccess { path -> _toastMessage.emit("Laporan PDF tersimpan di $path") }
+            .onFailure { _toastMessage.emit("Gagal export PDF: ${it.localizedMessage ?: "error"}") }
+    }
+
+    // --- Journal Export / Import ---
+    fun exportJournals(entries: List<JournalEntryEntity>, labelSlug: String, asMarkdown: Boolean) = viewModelScope.launch {
+        if (entries.isEmpty()) {
+            _toastMessage.emit("Tidak ada catatan jurnal untuk diekspor.")
+            return@launch
+        }
+        JournalTextExporter.export(container.appContext, entries, labelSlug, asMarkdown)
+            .onSuccess { path -> _toastMessage.emit("Jurnal tersimpan di $path") }
+            .onFailure { _toastMessage.emit("Gagal export jurnal: ${it.localizedMessage ?: "error"}") }
+    }
+
+    fun importJournals(uri: Uri) = viewModelScope.launch {
+        JournalTextExporter.importFromUri(container.appContext, uri)
+            .onSuccess { list ->
+                if (list.isEmpty()) {
+                    _toastMessage.emit("Tidak ditemukan entri jurnal yang valid di file.")
+                } else {
+                    repo.importJournalEntries(list)
+                    _toastMessage.emit("${list.size} catatan jurnal berhasil diimpor.")
+                }
+            }
+            .onFailure { _toastMessage.emit("Gagal import jurnal: ${it.localizedMessage ?: "format tidak didukung"}") }
+    }
+
+    // --- Customer Quick Notes ---
+    fun saveCustomerNote(displayName: String, phoneNumber: String, note: String) = viewModelScope.launch {
+        repo.saveCustomerNote(displayName, phoneNumber, note)
+        _toastMessage.emit(if (note.isBlank()) "Catatan pelanggan dihapus." else "Catatan pelanggan tersimpan.")
+    }
+
+    // --- Saving Goals ---
+    fun saveSavingGoal(goal: SavingGoalEntity) = viewModelScope.launch {
+        repo.saveSavingGoal(goal)
+        _toastMessage.emit(if (goal.id == 0L) "Target tabungan ditambahkan." else "Target tabungan diperbarui.")
+    }
+
+    fun deleteSavingGoal(id: Long) = viewModelScope.launch {
+        repo.deleteSavingGoal(id)
+        _toastMessage.emit("Target tabungan dihapus.")
+    }
+
+    // --- Category Budgets ---
+    fun saveCategoryBudget(categoryId: Long, monthKey: String, limitAmount: Long) = viewModelScope.launch {
+        repo.saveCategoryBudget(categoryId, monthKey, limitAmount)
+        _toastMessage.emit("Batas anggaran kategori tersimpan.")
+    }
+
+    fun deleteCategoryBudget(id: Long) = viewModelScope.launch {
+        repo.deleteCategoryBudget(id)
+    }
+
+    // --- Recurring Bills ---
+    fun saveRecurringBill(bill: RecurringBillEntity) = viewModelScope.launch {
+        repo.saveRecurringBill(bill)
+        _toastMessage.emit(if (bill.id == 0L) "Tagihan rutin ditambahkan." else "Tagihan rutin diperbarui.")
+    }
+
+    fun markRecurringBillPaid(id: Long, monthKey: String = todayIsoDate().take(7)) = viewModelScope.launch {
+        repo.markRecurringBillPaid(id, monthKey)
+        _toastMessage.emit("Tagihan ditandai lunas untuk bulan ini.")
+    }
+
+    fun deleteRecurringBill(id: Long) = viewModelScope.launch {
+        repo.deleteRecurringBill(id)
+        _toastMessage.emit("Tagihan rutin dihapus.")
+    }
+
+    fun showInfoToast(message: String) = viewModelScope.launch {
+        _toastMessage.emit(message)
     }
 
     // --- Backup & Restore ---
@@ -215,6 +461,42 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             .onFailure {
                 _toastMessage.emit("Restore gagal: ${it.localizedMessage ?: "file tidak valid"}")
             }
+    }
+
+    fun shareBackupJson(context: Context) = viewModelScope.launch {
+        runCatching {
+            val (json, summary) = container.backupManager.buildBackupJson()
+            val shareDir = File(context.cacheDir, "shared_backups").apply { mkdirs() }
+            // Keep cache tidy by removing older shared backups
+            shareDir.listFiles()?.forEach { it.delete() }
+            val fileName = "lifeledger_backup_${todayIsoDate()}.json"
+            val outFile = File(shareDir, fileName)
+            withContext(Dispatchers.IO) {
+                outFile.writeText(json, Charsets.UTF_8)
+            }
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                outFile
+            )
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/json"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Backup LifeLedger (${todayIsoDate()})")
+                putExtra(Intent.EXTRA_TEXT, "File backup LifeLedger (${summary.totalRecords} data).")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(sendIntent, "Kirim Backup JSON ke...").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            prefsStore.setLastBackupAt(System.currentTimeMillis())
+            summary
+        }.onSuccess { summary ->
+            _toastMessage.emit("Membuka menu bagikan untuk ${summary.totalRecords} data backup.")
+        }.onFailure {
+            _toastMessage.emit("Gagal menyiapkan backup share: ${it.localizedMessage ?: "kesalahan"}")
+        }
     }
 
     // --- Real Pulsa Excel Import & Review Harga Jual ---
@@ -288,6 +570,33 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         _toastMessage.emit("Rekening diarsipkan.")
     }
 
+    fun reconcileAccountBalance(
+        account: AccountEntity,
+        currentBalance: Long,
+        actualBalance: Long
+    ) = viewModelScope.launch {
+        val diff = actualBalance - currentBalance
+        if (diff == 0L) {
+            _toastMessage.emit("Saldo ${account.name} sudah cocok!")
+            return@launch
+        }
+        val txType = if (diff > 0L) TransactionType.PEMASUKAN else TransactionType.PENGELUARAN
+        val absDiff = kotlin.math.abs(diff)
+        repo.saveTransaction(
+            TransactionEntity(
+                type = txType,
+                amount = absDiff,
+                accountId = account.id,
+                title = "Penyesuaian Saldo",
+                note = "Rekonsiliasi ${account.name}: ${formatRupiah(currentBalance)} → ${formatRupiah(actualBalance)}",
+                occurredAt = System.currentTimeMillis()
+            )
+        )
+        WidgetUpdater.refreshAll(container.appContext)
+        val signText = if (diff > 0L) "+${formatRupiah(absDiff)}" else "-${formatRupiah(absDiff)}"
+        _toastMessage.emit("Saldo ${account.name} disesuaikan ($signText).")
+    }
+
     // --- Categories CRUD ---
     fun saveCategory(
         id: Long = 0L,
@@ -327,7 +636,8 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         occurredAt: Long = System.currentTimeMillis(),
         adminFeeAmount: Long = 0L,
         adminFeeType: String = "FIXED",
-        adminFeeRate: Double = 0.0
+        adminFeeRate: Double = 0.0,
+        receiptPath: String = ""
     ) = viewModelScope.launch {
         val effectiveFee = if (type == TransactionType.TRANSFER) adminFeeAmount.coerceIn(0L, amount) else 0L
         repo.saveTransaction(
@@ -346,7 +656,8 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                 occurredAt = occurredAt,
                 adminFeeAmount = effectiveFee,
                 adminFeeType = if (type == TransactionType.TRANSFER) adminFeeType else "FIXED",
-                adminFeeRate = if (type == TransactionType.TRANSFER && adminFeeType == "PERCENT") adminFeeRate else 0.0
+                adminFeeRate = if (type == TransactionType.TRANSFER && adminFeeType == "PERCENT") adminFeeRate else 0.0,
+                receiptPath = receiptPath
             )
         )
         WidgetUpdater.refreshAll(container.appContext)

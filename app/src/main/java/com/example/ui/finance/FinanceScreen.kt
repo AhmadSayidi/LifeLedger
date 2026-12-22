@@ -24,8 +24,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoGraph
+import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
@@ -33,10 +35,14 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Handshake
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -81,11 +87,14 @@ import com.example.core.util.formatDateOnly
 import com.example.core.util.formatDateTime
 import com.example.core.util.formatRupiah
 import com.example.core.util.formatSignedRupiah
+import com.example.core.util.WhatsAppHelper
 import com.example.core.util.toIsoDate
 import com.example.core.util.todayIsoDate
+import com.example.data.export.MonthlyReportCalculator
 import com.example.data.import_pulsa.PulsaImportReport
 import com.example.data.local.entity.AccountEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.CustomerNoteEntity
 import com.example.data.local.entity.DebtEntity
 import com.example.data.local.entity.DebtPaymentEntity
 import com.example.data.local.entity.InvestmentEntity
@@ -98,11 +107,13 @@ import com.example.ui.components.PrivacyAmountText
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.home.CompactTransactionRow
+import com.example.ui.lock.AppLockGateScreen
 import com.example.ui.state.MainUiState
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MoneyHeroStyle
 import com.example.ui.theme.MoneyMediumStyle
 import com.example.ui.theme.MoneySmallStyle
+import androidx.compose.ui.platform.LocalContext
 import kotlin.math.roundToLong
 
 private enum class DateFilterPreset(val label: String) {
@@ -140,6 +151,13 @@ fun FinanceScreen(
     onDeleteInvestment: (Long) -> Unit,
     onManageAccounts: () -> Unit,
     onManageCategories: () -> Unit,
+    onOpenMonthlyReport: () -> Unit,
+    onOpenGoalsBudgets: () -> Unit,
+    onOpenRecurringBills: () -> Unit,
+    onSaveCustomerNote: (displayName: String, phoneNumber: String, note: String) -> Unit,
+    onShowToast: (String) -> Unit,
+    unlockedModules: Set<String>,
+    onUnlockModule: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tabs = listOf("Pribadi", "Bisnis Pulsa", "Investasi", "Hutang/Piutang")
@@ -176,12 +194,22 @@ fun FinanceScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Rekening, kategori, transfer & riwayat",
+                        text = "Rekening, kategori, transfer & laporan",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Row {
+                    IconButton(
+                        onClick = onOpenMonthlyReport,
+                        modifier = Modifier.testTag("finance_open_report_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PieChart,
+                            contentDescription = "Buka laporan bulanan",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     TextButton(
                         onClick = onManageAccounts,
                         modifier = Modifier.testTag("finance_manage_accounts")
@@ -190,6 +218,36 @@ fun FinanceScreen(
                         onClick = onManageCategories,
                         modifier = Modifier.testTag("finance_manage_categories")
                     ) { Text("Kategori") }
+                }
+            }
+
+            // Optional Phase 5 module shortcuts (shown only when enabled in Settings)
+            if (state.prefs.goalsBudgetEnabled || state.prefs.recurringBillsEnabled) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (state.prefs.goalsBudgetEnabled) {
+                        FilterChip(
+                            selected = false,
+                            onClick = onOpenGoalsBudgets,
+                            leadingIcon = { Icon(Icons.Outlined.Savings, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Tabungan & Anggaran") },
+                            modifier = Modifier.testTag("finance_chip_goals_budgets")
+                        )
+                    }
+                    if (state.prefs.recurringBillsEnabled) {
+                        FilterChip(
+                            selected = false,
+                            onClick = onOpenRecurringBills,
+                            leadingIcon = { Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Tagihan Rutin") },
+                            modifier = Modifier.testTag("finance_chip_recurring_bills")
+                        )
+                    }
                 }
             }
 
@@ -220,6 +278,7 @@ fun FinanceScreen(
                 )
                 1 -> PulsaTabContent(
                     items = state.finance.pulsaTransactions,
+                    customerNotes = state.finance.customerNotes,
                     pendingCount = pendingPulsaItems.size,
                     accounts = state.finance.accounts,
                     businessBalance = state.finance.balances.businessBalance,
@@ -238,27 +297,66 @@ fun FinanceScreen(
                     onOpenReview = onOpenPulsaReview,
                     onChangeStatus = onChangePulsaStatus,
                     onUpdatePulsaDetail = onUpdatePulsaDetail,
-                    onDeletePulsa = onDeletePulsa
+                    onDeletePulsa = onDeletePulsa,
+                    onSaveCustomerNote = onSaveCustomerNote,
+                    onShowToast = onShowToast
                 )
-                2 -> InvestmentTabContent(
-                    investments = state.finance.investments,
-                    accounts = state.finance.accounts,
-                    investAccountBalance = state.finance.balances.investmentBalance,
-                    privacy = privacy,
-                    onAddInvestmentTotalModal = onAddInvestmentTotalModal,
-                    onUpdateInvestmentPrice = onUpdateInvestmentPrice,
-                    onDeleteInvestment = onDeleteInvestment
-                )
-                3 -> DebtTabContent(
-                    debts = state.finance.debts,
-                    debtPayments = state.finance.debtPayments,
-                    accounts = state.finance.accounts,
-                    privacy = privacy,
-                    onUpdateDebtDetail = onUpdateDebtDetail,
-                    onRecordDebtPayment = onRecordDebtPayment,
-                    onAddDebtPrincipal = onAddDebtPrincipal,
-                    onDeleteDebt = onDeleteDebt
-                )
+                2 -> {
+                    val isLocked = state.prefs.lockInvestments &&
+                        state.prefs.pinHash.isNotBlank() &&
+                        "INVESTMENTS" !in unlockedModules
+                    if (isLocked) {
+                        AppLockGateScreen(
+                            pinHash = state.prefs.pinHash,
+                            pinSalt = state.prefs.pinSalt,
+                            biometricEnabled = state.prefs.isBiometricEnabled,
+                            title = "Modul Investasi Terkunci",
+                            subtitle = "Verifikasi PIN / Sidik Jari untuk membuka portofolio",
+                            onUnlocked = { onUnlockModule("INVESTMENTS") },
+                            onCancel = { onSelectTab(0) }
+                        )
+                    } else {
+                        InvestmentTabContent(
+                            investments = state.finance.investments,
+                            accounts = state.finance.accounts,
+                            investAccountBalance = state.finance.balances.investmentBalance,
+                            privacy = privacy,
+                            onAddInvestmentTotalModal = onAddInvestmentTotalModal,
+                            onUpdateInvestmentPrice = onUpdateInvestmentPrice,
+                            onDeleteInvestment = onDeleteInvestment
+                        )
+                    }
+                }
+                3 -> {
+                    val isLocked = state.prefs.lockDebts &&
+                        state.prefs.pinHash.isNotBlank() &&
+                        "DEBTS" !in unlockedModules
+                    if (isLocked) {
+                        AppLockGateScreen(
+                            pinHash = state.prefs.pinHash,
+                            pinSalt = state.prefs.pinSalt,
+                            biometricEnabled = state.prefs.isBiometricEnabled,
+                            title = "Hutang / Piutang Terkunci",
+                            subtitle = "Verifikasi PIN / Sidik Jari untuk membuka catatan",
+                            onUnlocked = { onUnlockModule("DEBTS") },
+                            onCancel = { onSelectTab(0) }
+                        )
+                    } else {
+                        DebtTabContent(
+                            debts = state.finance.debts,
+                            debtPayments = state.finance.debtPayments,
+                            customerNotes = state.finance.customerNotes,
+                            accounts = state.finance.accounts,
+                            privacy = privacy,
+                            onUpdateDebtDetail = onUpdateDebtDetail,
+                            onRecordDebtPayment = onRecordDebtPayment,
+                            onAddDebtPrincipal = onAddDebtPrincipal,
+                            onDeleteDebt = onDeleteDebt,
+                            onSaveCustomerNote = onSaveCustomerNote,
+                            onShowToast = onShowToast
+                        )
+                    }
+                }
             }
         }
     }
@@ -630,6 +728,7 @@ private fun PersonalTabContent(
 @Composable
 private fun PulsaTabContent(
     items: List<PulsaTransactionEntity>,
+    customerNotes: List<CustomerNoteEntity>,
     pendingCount: Int,
     accounts: List<AccountEntity>,
     businessBalance: Long,
@@ -638,11 +737,33 @@ private fun PulsaTabContent(
     onOpenReview: () -> Unit,
     onChangeStatus: (Long, String, Long?) -> Unit,
     onUpdatePulsaDetail: (PulsaTransactionEntity, Long?) -> Unit,
-    onDeletePulsa: (Long) -> Unit
+    onDeletePulsa: (Long) -> Unit,
+    onSaveCustomerNote: (displayName: String, phoneNumber: String, note: String) -> Unit,
+    onShowToast: (String) -> Unit
 ) {
     val semantic = LocalSemanticColors.current
+    val currentMonthKey = remember { todayIsoDate().take(7) }
     var editingStatusItem by remember { mutableStateOf<PulsaTransactionEntity?>(null) }
     var editingDetailItem by remember { mutableStateOf<PulsaTransactionEntity?>(null) }
+    var showMarkupCalc by remember { mutableStateOf(false) }
+    var noteTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var selectedMonthFilter by remember { mutableStateOf(currentMonthKey) } // monthKey or "ALL"
+    var archiveExpanded by remember { mutableStateOf(false) }
+
+    val availableMonths = remember(items, currentMonthKey) {
+        (listOf(currentMonthKey) + items.map { toIsoDate(it.transactionDate).take(7) })
+            .distinct()
+            .sortedDescending()
+    }
+    val visibleItems = remember(items, selectedMonthFilter) {
+        if (selectedMonthFilter == "ALL") items
+        else items.filter { toIsoDate(it.transactionDate).startsWith(selectedMonthFilter) }
+    }
+    val archivedOlderItems = remember(items, currentMonthKey, selectedMonthFilter) {
+        if (selectedMonthFilter == currentMonthKey) {
+            items.filter { !toIsoDate(it.transactionDate).startsWith(currentMonthKey) }
+        } else emptyList()
+    }
 
     val finalizedSuccess = items.filter {
         it.status.equals("Sukses", ignoreCase = true) && !it.isPricePending
@@ -659,8 +780,24 @@ private fun PulsaTabContent(
     ) {
         item {
             LedgerCard(containerColor = semantic.businessContainer) {
-                Text("Saldo Bisnis & Server Pulsa", style = MaterialTheme.typography.labelLarge, color = semantic.business)
-                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Saldo Bisnis & Server Pulsa", style = MaterialTheme.typography.labelLarge, color = semantic.business)
+                    IconButton(
+                        onClick = { showMarkupCalc = true },
+                        modifier = Modifier.testTag("pulsa_markup_calc_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Calculate,
+                            contentDescription = "Kalkulator harga jual pulsa",
+                            tint = semantic.business
+                        )
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
                 PrivacyAmountText(amount = businessBalance, isPrivacyEnabled = privacy, style = MoneyHeroStyle, color = MaterialTheme.colorScheme.onTertiaryContainer)
                 Spacer(Modifier.height(12.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -725,103 +862,97 @@ private fun PulsaTabContent(
                 }
             }
         }
-        item { SectionHeader(title = "Transaksi Pulsa (${items.size})") }
-        if (items.isEmpty()) {
+
+        // Month filter strip
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = selectedMonthFilter == currentMonthKey,
+                    onClick = { selectedMonthFilter = currentMonthKey },
+                    label = { Text("Bulan Ini") },
+                    modifier = Modifier.testTag("pulsa_filter_this_month")
+                )
+                availableMonths.filter { it != currentMonthKey }.forEach { mk ->
+                    FilterChip(
+                        selected = selectedMonthFilter == mk,
+                        onClick = { selectedMonthFilter = mk },
+                        label = { Text(MonthlyReportCalculator.monthLabel(mk)) }
+                    )
+                }
+                FilterChip(
+                    selected = selectedMonthFilter == "ALL",
+                    onClick = { selectedMonthFilter = "ALL" },
+                    label = { Text("Semua (${items.size})") },
+                    modifier = Modifier.testTag("pulsa_filter_all")
+                )
+            }
+        }
+
+        item {
+            SectionHeader(
+                title = if (selectedMonthFilter == "ALL") "Semua Transaksi Pulsa (${visibleItems.size})"
+                else "Transaksi ${MonthlyReportCalculator.monthLabel(selectedMonthFilter)} (${visibleItems.size})"
+            )
+        }
+        if (visibleItems.isEmpty()) {
             item {
                 EmptyStateCard(
                     icon = Icons.Outlined.PhoneAndroid,
-                    title = "Belum ada transaksi pulsa",
-                    subtitle = "Catat manual lewat tombol + atau impor file Excel Riwayat_Transaksi.XLSX."
+                    title = "Tidak ada transaksi pada periode ini",
+                    subtitle = "Catat manual lewat tombol +, impor Excel, atau pilih bulan lain di atas."
                 )
             }
         } else {
-            items(items, key = { "pulsa_${it.id}" }) { row ->
-                val isSuccess = row.status.equals("Sukses", ignoreCase = true)
-                val isPending = row.status.equals("Pending", ignoreCase = true)
-                val (statusFg, statusBg) = when {
-                    isSuccess -> semantic.income to semantic.incomeContainer
-                    isPending -> semantic.business to semantic.businessContainer
-                    else -> semantic.expense to semantic.expenseContainer
-                }
-                LedgerCard(
-                    contentPadding = PaddingValues(14.dp),
-                    onClick = { editingDetailItem = row }
+            items(visibleItems, key = { "pulsa_${it.id}" }) { row ->
+                PulsaItemCard(
+                    row = row,
+                    customerNotes = customerNotes,
+                    privacy = privacy,
+                    onEditStatus = { editingStatusItem = row },
+                    onEditDetail = { editingDetailItem = row },
+                    onEditNote = { existing ->
+                        noteTarget = Triple(row.customerId.ifBlank { row.phoneNumber }, row.phoneNumber, existing)
+                    },
+                    onDelete = { onDeletePulsa(row.id) }
+                )
+            }
+        }
+
+        if (archivedOlderItems.isNotEmpty()) {
+            item {
+                OutlinedButton(
+                    onClick = { archiveExpanded = !archiveExpanded },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pulsa_archive_toggle")
                 ) {
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("${row.product} (${row.nominal})", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${row.provider} • ${row.externalId}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = buildString {
-                                    if (row.phoneNumber.isNotBlank()) append("HP: ${row.phoneNumber}")
-                                    if (row.customerId.isNotBlank()) {
-                                        if (isNotEmpty()) append(" • ")
-                                        append("ID: ${row.customerId}")
-                                    }
-                                }.ifBlank { row.paymentMethod },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text("${row.paymentMethod} • ${row.rawDateText.ifBlank { formatDateTime(row.transactionDate) }}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (row.costPrice != null || row.isRefunded || row.isPricePending) {
-                                Spacer(Modifier.height(6.dp))
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    row.costPrice?.let { modal ->
-                                        StatusPill(
-                                            text = "Modal ${formatRupiah(modal, privacy)}",
-                                            textColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                                        )
-                                    }
-                                    if (row.isPricePending) {
-                                        StatusPill(
-                                            text = "Perlu harga jual",
-                                            textColor = semantic.business,
-                                            containerColor = semantic.businessContainer
-                                        )
-                                    }
-                                    if (row.isRefunded) {
-                                        StatusPill(
-                                            text = "Modal direfund",
-                                            textColor = semantic.transfer,
-                                            containerColor = semantic.transferContainer
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            PrivacyAmountText(amount = row.price, isPrivacyEnabled = privacy, style = MoneyMediumStyle)
-                            Spacer(Modifier.height(4.dp))
-                            Surface(
-                                onClick = { editingStatusItem = row },
-                                shape = RoundedCornerShape(999.dp),
-                                color = statusBg,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("pulsa_status_badge_${row.id}")
-                            ) {
-                                Text(
-                                    text = "${row.status} ▾",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = statusFg,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                            Row {
-                                IconButton(
-                                    onClick = { editingDetailItem = row },
-                                    modifier = Modifier.testTag("pulsa_edit_btn_${row.id}")
-                                ) {
-                                    Icon(Icons.Outlined.Edit, contentDescription = "Edit transaksi pulsa", modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(onClick = { onDeletePulsa(row.id) }) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus transaksi pulsa", modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
+                    Text(if (archiveExpanded) "Sembunyikan Arsip Bulan Sebelumnya (${archivedOlderItems.size})" else "Arsip Bulan Sebelumnya (${archivedOlderItems.size})")
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = if (archiveExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            if (archiveExpanded) {
+                items(archivedOlderItems, key = { "pulsa_arch_${it.id}" }) { row ->
+                    PulsaItemCard(
+                        row = row,
+                        customerNotes = customerNotes,
+                        privacy = privacy,
+                        onEditStatus = { editingStatusItem = row },
+                        onEditDetail = { editingDetailItem = row },
+                        onEditNote = { existing ->
+                            noteTarget = Triple(row.customerId.ifBlank { row.phoneNumber }, row.phoneNumber, existing)
+                        },
+                        onDelete = { onDeletePulsa(row.id) }
+                    )
                 }
             }
         }
@@ -850,6 +981,148 @@ private fun PulsaTabContent(
             onDismiss = { editingDetailItem = null }
         )
     }
+
+    noteTarget?.let { (displayName, phone, existing) ->
+        CustomerNoteDialog(
+            displayName = displayName,
+            phoneNumber = phone,
+            existingNote = existing,
+            onSave = { newNote ->
+                onSaveCustomerNote(displayName, phone, newNote)
+                noteTarget = null
+            },
+            onDismiss = { noteTarget = null }
+        )
+    }
+
+    if (showMarkupCalc) {
+        PulsaMarkupCalculatorDialog(
+            onCopied = { price -> onShowToast("Harga jual ${formatRupiah(price)} disalin.") },
+            onDismiss = { showMarkupCalc = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PulsaItemCard(
+    row: PulsaTransactionEntity,
+    customerNotes: List<CustomerNoteEntity>,
+    privacy: Boolean,
+    onEditStatus: () -> Unit,
+    onEditDetail: () -> Unit,
+    onEditNote: (existingNote: String) -> Unit,
+    onDelete: () -> Unit
+) {
+    val semantic = LocalSemanticColors.current
+    val isSuccess = row.status.equals("Sukses", ignoreCase = true)
+    val isPending = row.status.equals("Pending", ignoreCase = true)
+    val (statusFg, statusBg) = when {
+        isSuccess -> semantic.income to semantic.incomeContainer
+        isPending -> semantic.business to semantic.businessContainer
+        else -> semantic.expense to semantic.expenseContainer
+    }
+    val matchedNote = findCustomerNote(
+        notes = customerNotes,
+        displayName = row.customerId,
+        phoneNumber = row.phoneNumber
+    )?.note.orEmpty()
+
+    LedgerCard(
+        contentPadding = PaddingValues(14.dp),
+        onClick = onEditDetail
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("${row.product} (${row.nominal})", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${row.provider} • ${row.externalId}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = buildString {
+                        if (row.phoneNumber.isNotBlank()) append("HP: ${row.phoneNumber}")
+                        if (row.customerId.isNotBlank()) {
+                            if (isNotEmpty()) append(" • ")
+                            append("ID: ${row.customerId}")
+                        }
+                    }.ifBlank { row.paymentMethod },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text("${row.paymentMethod} • ${row.rawDateText.ifBlank { formatDateTime(row.transactionDate) }}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (matchedNote.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    CustomerNoteBadge(
+                        noteText = matchedNote,
+                        onClick = { onEditNote(matchedNote) }
+                    )
+                }
+                if (row.costPrice != null || row.isRefunded || row.isPricePending) {
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        row.costPrice?.let { modal ->
+                            StatusPill(
+                                text = "Modal ${formatRupiah(modal, privacy)}",
+                                textColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                            )
+                        }
+                        if (row.isPricePending) {
+                            StatusPill(
+                                text = "Perlu harga jual",
+                                textColor = semantic.business,
+                                containerColor = semantic.businessContainer
+                            )
+                        }
+                        if (row.isRefunded) {
+                            StatusPill(
+                                text = "Modal direfund",
+                                textColor = semantic.transfer,
+                                containerColor = semantic.transferContainer
+                            )
+                        }
+                    }
+                }
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                PrivacyAmountText(amount = row.price, isPrivacyEnabled = privacy, style = MoneyMediumStyle)
+                Spacer(Modifier.height(4.dp))
+                Surface(
+                    onClick = onEditStatus,
+                    shape = RoundedCornerShape(999.dp),
+                    color = statusBg,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("pulsa_status_badge_${row.id}")
+                ) {
+                    Text(
+                        text = "${row.status} ▾",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusFg,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+                Row {
+                    if (row.phoneNumber.isNotBlank() || row.customerId.isNotBlank()) {
+                        IconButton(
+                            onClick = { onEditNote(matchedNote) },
+                            modifier = Modifier.testTag("pulsa_note_btn_${row.id}")
+                        ) {
+                            Icon(Icons.Outlined.StickyNote2, contentDescription = "Catatan pelanggan", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    IconButton(
+                        onClick = onEditDetail,
+                        modifier = Modifier.testTag("pulsa_edit_btn_${row.id}")
+                    ) {
+                        Icon(Icons.Outlined.Edit, contentDescription = "Edit transaksi pulsa", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onDelete) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus transaksi pulsa", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -865,6 +1138,8 @@ private fun InvestmentTabContent(
     val semantic = LocalSemanticColors.current
     var showAddDialog by remember { mutableStateOf(false) }
     var editingPriceAsset by remember { mutableStateOf<InvestmentEntity?>(null) }
+    var showAvgBepDialog by remember { mutableStateOf(false) }
+    var avgBepTargetAsset by remember { mutableStateOf<InvestmentEntity?>(null) }
 
     val totalMarket = investments.sumOf { (it.units * it.currentPrice).roundToLong() }
     val totalCost = investments.sumOf { (it.units * it.averageBuyPrice).roundToLong() }
@@ -878,8 +1153,26 @@ private fun InvestmentTabContent(
     ) {
         item {
             LedgerCard(containerColor = semantic.transferContainer) {
-                Text("Nilai Portofolio Investasi", style = MaterialTheme.typography.labelLarge, color = semantic.transfer)
-                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Nilai Portofolio Investasi", style = MaterialTheme.typography.labelLarge, color = semantic.transfer)
+                    IconButton(
+                        onClick = {
+                            avgBepTargetAsset = null
+                            showAvgBepDialog = true
+                        },
+                        modifier = Modifier.testTag("inv_open_avg_bep_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Calculate,
+                            contentDescription = "Kalkulator Simulasi Avg & BEP",
+                            tint = semantic.transfer
+                        )
+                    }
+                }
                 PrivacyAmountText(amount = totalMarket, isPrivacyEnabled = privacy, style = MoneyHeroStyle)
                 Spacer(Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -954,13 +1247,29 @@ private fun InvestmentTabContent(
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = { editingPriceAsset = asset },
-                        modifier = Modifier.fillMaxWidth().testTag("inv_update_price_btn_${asset.id}")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Update Harga Terkini")
+                        OutlinedButton(
+                            onClick = { editingPriceAsset = asset },
+                            modifier = Modifier.weight(1f).testTag("inv_update_price_btn_${asset.id}")
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Update Harga", maxLines = 1)
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                avgBepTargetAsset = asset
+                                showAvgBepDialog = true
+                            },
+                            modifier = Modifier.testTag("inv_avg_bep_btn_${asset.id}")
+                        ) {
+                            Icon(Icons.Outlined.Calculate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Avg/BEP", maxLines = 1)
+                        }
                     }
                 }
             }
@@ -988,6 +1297,16 @@ private fun InvestmentTabContent(
             onDismiss = { editingPriceAsset = null }
         )
     }
+
+    if (showAvgBepDialog) {
+        InvestmentAvgBepDialog(
+            initialAsset = avgBepTargetAsset,
+            onDismiss = {
+                showAvgBepDialog = false
+                avgBepTargetAsset = null
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -995,19 +1314,30 @@ private fun InvestmentTabContent(
 private fun DebtTabContent(
     debts: List<DebtEntity>,
     debtPayments: List<DebtPaymentEntity>,
+    customerNotes: List<CustomerNoteEntity>,
     accounts: List<AccountEntity>,
     privacy: Boolean,
     onUpdateDebtDetail: (DebtEntity, String, Long, Long, Long?, String, String) -> Unit,
     onRecordDebtPayment: (DebtEntity, Long, Long?, String) -> Unit,
     onAddDebtPrincipal: (DebtEntity, Long, String) -> Unit,
-    onDeleteDebt: (Long) -> Unit
+    onDeleteDebt: (Long) -> Unit,
+    onSaveCustomerNote: (displayName: String, phoneNumber: String, note: String) -> Unit,
+    onShowToast: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val semantic = LocalSemanticColors.current
     val paymentsByDebt = remember(debtPayments) { debtPayments.groupBy { it.debtId } }
     var paymentTarget by remember { mutableStateOf<Pair<DebtEntity, Boolean>?>(null) } // debt, isFullPayoff
     var topUpTarget by remember { mutableStateOf<DebtEntity?>(null) }
     var editingDebtItem by remember { mutableStateOf<DebtEntity?>(null) }
+    var noteTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var expandedHistoryIds by remember { mutableStateOf(setOf<Long>()) }
+    var hidePaidInMain by remember { mutableStateOf(true) }
+    var paidArchiveExpanded by remember { mutableStateOf(false) }
+
+    val activeDebts = remember(debts) { debts.filter { it.status != DebtStatus.LUNAS } }
+    val paidDebts = remember(debts) { debts.filter { it.status == DebtStatus.LUNAS } }
+    val mainList = if (hidePaidInMain) activeDebts else debts
 
     val totalPiutang = debts.filter { it.direction == DebtDirection.PIUTANG }.sumOf { (it.principalAmount - it.paidAmount).coerceAtLeast(0L) }
     val totalHutang = debts.filter { it.direction == DebtDirection.HUTANG }.sumOf { (it.principalAmount - it.paidAmount).coerceAtLeast(0L) }
@@ -1031,164 +1361,111 @@ private fun DebtTabContent(
                 }
             }
         }
-        item { SectionHeader(title = "Catatan Hutang & Piutang") }
-        if (debts.isEmpty()) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Catatan Hutang & Piutang", style = MaterialTheme.typography.titleMedium)
+                if (paidDebts.isNotEmpty()) {
+                    FilterChip(
+                        selected = hidePaidInMain,
+                        onClick = { hidePaidInMain = !hidePaidInMain },
+                        label = { Text("Sembunyikan Lunas") },
+                        modifier = Modifier.testTag("debt_hide_paid_toggle")
+                    )
+                }
+            }
+        }
+        if (mainList.isEmpty()) {
             item {
-                EmptyStateCard(icon = Icons.Outlined.Handshake, title = "Bersih dari hutang & piutang", subtitle = "Catat pinjaman atau tagihan tempo agar mudah dipantau.")
+                EmptyStateCard(
+                    icon = Icons.Outlined.Handshake,
+                    title = if (paidDebts.isNotEmpty() && hidePaidInMain) "Semua catatan sudah lunas!" else "Bersih dari hutang & piutang",
+                    subtitle = if (paidDebts.isNotEmpty() && hidePaidInMain) "Buka Arsip Lunas di bawah untuk melihat riwayat selesai." else "Catat pinjaman atau tagihan tempo agar mudah dipantau."
+                )
             }
         } else {
-            items(debts, key = { "debt_${it.id}" }) { debt ->
-                val remaining = (debt.principalAmount - debt.paidAmount).coerceAtLeast(0L)
-                val progress = if (debt.principalAmount == 0L) 1f else debt.paidAmount.toFloat() / debt.principalAmount.toFloat()
-                val isPiutang = debt.direction == DebtDirection.PIUTANG
-                val history = paymentsByDebt[debt.id].orEmpty()
-                val isExpanded = debt.id in expandedHistoryIds
-
-                LedgerCard(contentPadding = PaddingValues(14.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(debt.personName, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = buildString {
-                                    append(debt.direction.label)
-                                    append(" • Pinjam ${formatDateOnly(debt.createdAt)}")
-                                    debt.dueDate?.let { append(" • Tempo ${formatDateOnly(it)}") }
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (isPiutang && debt.phoneNumber.isNotBlank()) {
-                                Spacer(Modifier.height(4.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = semantic.transferContainer
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Outlined.Phone,
-                                            contentDescription = null,
-                                            tint = semantic.transfer,
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                        Text(
-                                            text = debt.phoneNumber,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = semantic.transfer
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        StatusPill(
-                            text = debt.status.label,
-                            textColor = if (debt.status == DebtStatus.LUNAS) semantic.income else if (isPiutang) semantic.transfer else semantic.expense,
-                            containerColor = if (debt.status == DebtStatus.LUNAS) semantic.incomeContainer else if (isPiutang) semantic.transferContainer else semantic.expenseContainer
+            items(mainList, key = { "debt_${it.id}" }) { debt ->
+                DebtItemCard(
+                    debt = debt,
+                    history = paymentsByDebt[debt.id].orEmpty(),
+                    customerNotes = customerNotes,
+                    isExpanded = debt.id in expandedHistoryIds,
+                    privacy = privacy,
+                    onToggleHistory = {
+                        expandedHistoryIds = if (debt.id in expandedHistoryIds) expandedHistoryIds - debt.id else expandedHistoryIds + debt.id
+                    },
+                    onWhatsApp = { remaining ->
+                        val ok = WhatsAppHelper.openPiutangReminder(
+                            context = context,
+                            phoneNumber = debt.phoneNumber,
+                            personName = debt.personName,
+                            remainingAmount = remaining,
+                            dueDateMillis = debt.dueDate
                         )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    LinearProgressIndicator(
-                        progress = { progress.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                        color = if (isPiutang) semantic.income else semantic.expense,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        if (!ok) onShowToast("WhatsApp tidak ditemukan di perangkat.")
+                    },
+                    onEditNote = { existing ->
+                        noteTarget = Triple(debt.personName, debt.phoneNumber, existing)
+                    },
+                    onEdit = { editingDebtItem = debt },
+                    onDelete = { onDeleteDebt(debt.id) },
+                    onCicil = { paymentTarget = debt to false },
+                    onLunasi = { paymentTarget = debt to true },
+                    onTopUp = { topUpTarget = debt }
+                )
+            }
+        }
+
+        if (hidePaidInMain && paidDebts.isNotEmpty()) {
+            item {
+                OutlinedButton(
+                    onClick = { paidArchiveExpanded = !paidArchiveExpanded },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("debt_paid_archive_toggle")
+                ) {
+                    Text(if (paidArchiveExpanded) "Tutup Arsip Lunas (${paidDebts.size})" else "Arsip Lunas (${paidDebts.size})")
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = if (paidArchiveExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Sisa: ${formatRupiah(remaining, privacy)}", style = MaterialTheme.typography.labelLarge)
-                            Text(
-                                "Pokok ${formatRupiah(debt.principalAmount, privacy)} • Terbayar ${formatRupiah(debt.paidAmount, privacy)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            }
+            if (paidArchiveExpanded) {
+                items(paidDebts, key = { "debt_arch_${it.id}" }) { debt ->
+                    DebtItemCard(
+                        debt = debt,
+                        history = paymentsByDebt[debt.id].orEmpty(),
+                        customerNotes = customerNotes,
+                        isExpanded = debt.id in expandedHistoryIds,
+                        privacy = privacy,
+                        onToggleHistory = {
+                            expandedHistoryIds = if (debt.id in expandedHistoryIds) expandedHistoryIds - debt.id else expandedHistoryIds + debt.id
+                        },
+                        onWhatsApp = { remaining ->
+                            val ok = WhatsAppHelper.openPiutangReminder(
+                                context = context,
+                                phoneNumber = debt.phoneNumber,
+                                personName = debt.personName,
+                                remainingAmount = remaining,
+                                dueDateMillis = debt.dueDate
                             )
-                        }
-                        Row {
-                            IconButton(
-                                onClick = { editingDebtItem = debt },
-                                modifier = Modifier.testTag("debt_edit_btn_${debt.id}")
-                            ) {
-                                Icon(Icons.Outlined.Edit, contentDescription = "Edit detail catatan", modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(onClick = { onDeleteDebt(debt.id) }) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus catatan", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (remaining > 0L) {
-                            FilledTonalButton(
-                                onClick = { paymentTarget = debt to false },
-                                modifier = Modifier.testTag("debt_cicil_btn_${debt.id}")
-                            ) { Text("Cicil / Bayar") }
-                        }
-                        OutlinedButton(
-                            onClick = { topUpTarget = debt },
-                            modifier = Modifier.testTag("debt_topup_btn_${debt.id}")
-                        ) { Text("Tambah Nominal") }
-                        if (remaining > 0L) {
-                            TextButton(
-                                onClick = { paymentTarget = debt to true },
-                                modifier = Modifier.testTag("debt_lunasi_btn_${debt.id}")
-                            ) { Text("Lunasi") }
-                        }
-                    }
-                    if (history.isNotEmpty()) {
-                        TextButton(
-                            onClick = {
-                                expandedHistoryIds = if (isExpanded) expandedHistoryIds - debt.id else expandedHistoryIds + debt.id
-                            },
-                            modifier = Modifier.padding(top = 4.dp)
-                        ) {
-                            Text("Riwayat Cicilan / Penambahan (${history.size})")
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        AnimatedVisibility(visible = isExpanded) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                                history.forEach { entry ->
-                                    val isTopUp = entry.entryType == "TOP_UP"
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = if (isTopUp) "Tambah Nominal" else "Pembayaran / Cicilan",
-                                                style = MaterialTheme.typography.labelMedium
-                                            )
-                                            Text(
-                                                text = buildString {
-                                                    append(formatDateTime(entry.createdAt))
-                                                    if (entry.note.isNotBlank()) append(" • ${entry.note}")
-                                                },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Text(
-                                            text = (if (isTopUp) "+" else "-") + formatRupiah(entry.amount, privacy),
-                                            style = MoneySmallStyle,
-                                            color = if (isTopUp) semantic.business else semantic.income
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                            if (!ok) onShowToast("WhatsApp tidak ditemukan di perangkat.")
+                        },
+                        onEditNote = { existing ->
+                            noteTarget = Triple(debt.personName, debt.phoneNumber, existing)
+                        },
+                        onEdit = { editingDebtItem = debt },
+                        onDelete = { onDeleteDebt(debt.id) },
+                        onCicil = { paymentTarget = debt to false },
+                        onLunasi = { paymentTarget = debt to true },
+                        onTopUp = { topUpTarget = debt }
+                    )
                 }
             }
         }
@@ -1227,5 +1504,217 @@ private fun DebtTabContent(
             },
             onDismiss = { editingDebtItem = null }
         )
+    }
+
+    noteTarget?.let { (displayName, phone, existing) ->
+        CustomerNoteDialog(
+            displayName = displayName,
+            phoneNumber = phone,
+            existingNote = existing,
+            onSave = { newNote ->
+                onSaveCustomerNote(displayName, phone, newNote)
+                noteTarget = null
+            },
+            onDismiss = { noteTarget = null }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DebtItemCard(
+    debt: DebtEntity,
+    history: List<DebtPaymentEntity>,
+    customerNotes: List<CustomerNoteEntity>,
+    isExpanded: Boolean,
+    privacy: Boolean,
+    onToggleHistory: () -> Unit,
+    onWhatsApp: (remaining: Long) -> Unit,
+    onEditNote: (existingNote: String) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onCicil: () -> Unit,
+    onLunasi: () -> Unit,
+    onTopUp: () -> Unit
+) {
+    val semantic = LocalSemanticColors.current
+    val remaining = (debt.principalAmount - debt.paidAmount).coerceAtLeast(0L)
+    val progress = if (debt.principalAmount == 0L) 1f else debt.paidAmount.toFloat() / debt.principalAmount.toFloat()
+    val isPiutang = debt.direction == DebtDirection.PIUTANG
+    val matchedNote = findCustomerNote(
+        notes = customerNotes,
+        displayName = debt.personName,
+        phoneNumber = debt.phoneNumber
+    )?.note.orEmpty()
+
+    LedgerCard(contentPadding = PaddingValues(14.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(debt.personName, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = buildString {
+                        append(debt.direction.label)
+                        append(" • Pinjam ${formatDateOnly(debt.createdAt)}")
+                        debt.dueDate?.let { append(" • Tempo ${formatDateOnly(it)}") }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (isPiutang && debt.phoneNumber.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = semantic.transferContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.Phone,
+                                contentDescription = null,
+                                tint = semantic.transfer,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = debt.phoneNumber,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.transfer
+                            )
+                        }
+                    }
+                }
+                if (matchedNote.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    CustomerNoteBadge(
+                        noteText = matchedNote,
+                        onClick = { onEditNote(matchedNote) }
+                    )
+                }
+            }
+            StatusPill(
+                text = debt.status.label,
+                textColor = if (debt.status == DebtStatus.LUNAS) semantic.income else if (isPiutang) semantic.transfer else semantic.expense,
+                containerColor = if (debt.status == DebtStatus.LUNAS) semantic.incomeContainer else if (isPiutang) semantic.transferContainer else semantic.expenseContainer
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        LinearProgressIndicator(
+            progress = { progress.coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+            color = if (isPiutang) semantic.income else semantic.expense,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Sisa: ${formatRupiah(remaining, privacy)}", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    "Pokok ${formatRupiah(debt.principalAmount, privacy)} • Terbayar ${formatRupiah(debt.paidAmount, privacy)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row {
+                if (isPiutang && debt.phoneNumber.isNotBlank() && remaining > 0L) {
+                    IconButton(
+                        onClick = { onWhatsApp(remaining) },
+                        modifier = Modifier.testTag("debt_whatsapp_btn_${debt.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.Chat,
+                            contentDescription = "Kirim pengingat WhatsApp",
+                            tint = semantic.income,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = { onEditNote(matchedNote) },
+                    modifier = Modifier.testTag("debt_note_btn_${debt.id}")
+                ) {
+                    Icon(Icons.Outlined.StickyNote2, contentDescription = "Catatan pelanggan", modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.testTag("debt_edit_btn_${debt.id}")
+                ) {
+                    Icon(Icons.Outlined.Edit, contentDescription = "Edit detail catatan", modifier = Modifier.size(18.dp))
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus catatan", modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (remaining > 0L) {
+                FilledTonalButton(
+                    onClick = onCicil,
+                    modifier = Modifier.testTag("debt_cicil_btn_${debt.id}")
+                ) { Text("Cicil / Bayar") }
+            }
+            OutlinedButton(
+                onClick = onTopUp,
+                modifier = Modifier.testTag("debt_topup_btn_${debt.id}")
+            ) { Text("Tambah Nominal") }
+            if (remaining > 0L) {
+                TextButton(
+                    onClick = onLunasi,
+                    modifier = Modifier.testTag("debt_lunasi_btn_${debt.id}")
+                ) { Text("Lunasi") }
+            }
+        }
+        if (history.isNotEmpty()) {
+            TextButton(
+                onClick = onToggleHistory,
+                modifier = Modifier.padding(top = 4.dp)
+            ) {
+                Text("Riwayat Cicilan / Penambahan (${history.size})")
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            AnimatedVisibility(visible = isExpanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    history.forEach { entry ->
+                        val isTopUp = entry.entryType == "TOP_UP"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isTopUp) "Tambah Nominal" else "Pembayaran / Cicilan",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(formatDateTime(entry.createdAt))
+                                        if (entry.note.isNotBlank()) append(" • ${entry.note}")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = (if (isTopUp) "+" else "-") + formatRupiah(entry.amount, privacy),
+                                style = MoneySmallStyle,
+                                color = if (isTopUp) semantic.business else semantic.income
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

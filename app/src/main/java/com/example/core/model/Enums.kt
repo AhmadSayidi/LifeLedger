@@ -73,3 +73,16 @@ enum class HabitTargetPeriod(val label: String, val unitLabel: String) {
     WEEKLY("Mingguan", "minggu"),
     MONTHLY("Bulanan", "bulan")
 }
+
+enum class AccentPalette(val label: String, val swatchHex: Long) {
+    EMERALD("Hijau Emerald", 0xFF3D6B57),
+    VIOLET("Ungu Violet", 0xFF6B4EA0),
+    OCEAN("Biru Laut", 0xFF28668F),
+    MONOCHROME("Monokrom", 0xFF3F454A)
+}
+
+enum class FontScaleOption(val label: String, val scaleFactor: Float) {
+    SMALL("Kecil", 0.90f),
+    NORMAL("Normal", 1.0f),
+    LARGE("Besar", 1.12f)
+}
