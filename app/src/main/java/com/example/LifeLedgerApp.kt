@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import com.example.core.di.AppContainer
+import com.example.widget.WidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,6 +20,7 @@ class LifeLedgerApp : Application() {
         container.reminderScheduler.initializeChannels()
         appScope.launch {
             container.seeder.seedIfEmpty()
+            WidgetUpdater.refreshAllSuspend(this@LifeLedgerApp)
         }
     }
 }

@@ -30,6 +30,7 @@ data class BackupPayload(
     val transactions: List<TransactionEntity> = emptyList(),
     val pulsaTransactions: List<PulsaTransactionEntity> = emptyList(),
     val debts: List<DebtEntity> = emptyList(),
+    val debtPayments: List<com.example.data.local.entity.DebtPaymentEntity> = emptyList(),
     val investments: List<InvestmentEntity> = emptyList(),
     val moodLogs: List<MoodLogEntity> = emptyList(),
     val activityLogs: List<ActivityLogEntity> = emptyList(),
@@ -64,6 +65,7 @@ class JsonBackupManager(
                 transactions = db.transactionDao().getAllOnce(),
                 pulsaTransactions = db.pulsaTransactionDao().getAllOnce(),
                 debts = db.debtDao().getAllOnce(),
+                debtPayments = db.debtPaymentDao().getAllOnce(),
                 investments = db.investmentDao().getAllOnce(),
                 moodLogs = db.moodLogDao().getAllOnce(),
                 activityLogs = db.activityLogDao().getAllOnce(),
@@ -111,6 +113,7 @@ class JsonBackupManager(
                 // Delete child tables before parent tables to respect foreign keys
                 db.transactionDao().deleteAll()
                 db.pulsaTransactionDao().deleteAll()
+                db.debtPaymentDao().deleteAll()
                 db.debtDao().deleteAll()
                 db.investmentDao().deleteAll()
                 db.habitDao().deleteAllLogs()
@@ -128,6 +131,7 @@ class JsonBackupManager(
                 if (payload.transactions.isNotEmpty()) db.transactionDao().insertAll(payload.transactions)
                 if (payload.pulsaTransactions.isNotEmpty()) db.pulsaTransactionDao().insertAllReplace(payload.pulsaTransactions)
                 if (payload.debts.isNotEmpty()) db.debtDao().insertAll(payload.debts)
+                if (payload.debtPayments.isNotEmpty()) db.debtPaymentDao().insertAll(payload.debtPayments)
                 if (payload.investments.isNotEmpty()) db.investmentDao().insertAll(payload.investments)
                 if (payload.moodLogs.isNotEmpty()) db.moodLogDao().insertAll(payload.moodLogs)
                 if (payload.activityLogs.isNotEmpty()) db.activityLogDao().insertAll(payload.activityLogs)

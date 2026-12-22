@@ -516,7 +516,7 @@ private fun InvestmentForm(state: MainUiState, vm: LifeLedgerViewModel, onDone: 
     var name by remember { mutableStateOf("") }
     var type by remember { mutableStateOf(AssetType.REKSADANA) }
     var unitsText by remember { mutableStateOf("1") }
-    var buyText by remember { mutableStateOf("") }
+    var totalModalText by remember { mutableStateOf("") }
     var currentText by remember { mutableStateOf("") }
     val accId = state.finance.accounts.firstOrNull { it.type == AccountType.INVESTASI }?.id
 
@@ -528,18 +528,18 @@ private fun InvestmentForm(state: MainUiState, vm: LifeLedgerViewModel, onDone: 
     }
     OutlinedTextField(value = unitsText, onValueChange = { unitsText = it }, label = { Text("Jumlah unit / gram") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(value = buyText, onValueChange = { buyText = it.filter(Char::isDigit) }, label = { Text("Harga beli") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
-        OutlinedTextField(value = currentText, onValueChange = { currentText = it.filter(Char::isDigit) }, label = { Text("Harga kini") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+        OutlinedTextField(value = totalModalText, onValueChange = { totalModalText = it.filter(Char::isDigit) }, label = { Text("Total Modal Beli") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+        OutlinedTextField(value = currentText, onValueChange = { currentText = it.filter(Char::isDigit) }, label = { Text("Harga kini / unit") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
     }
     val units = unitsText.replace(',', '.').toDoubleOrNull() ?: 0.0
-    val buy = buyText.toLongOrNull() ?: 0L
-    val current = currentText.toLongOrNull() ?: buy
+    val totalModal = totalModalText.toLongOrNull() ?: 0L
+    val currentUnit = currentText.toLongOrNull()
     Button(
         onClick = {
-            vm.saveInvestment(name, type, units, buy, current, accId, "")
+            vm.saveInvestmentTotalModal(name, type, units, totalModal, currentUnit, accId, "")
             onDone()
         },
-        enabled = name.isNotBlank() && units > 0 && buy > 0,
+        enabled = name.isNotBlank() && units > 0.0 && totalModal > 0L,
         modifier = Modifier.fillMaxWidth()
     ) { Text("Simpan Investasi") }
 }

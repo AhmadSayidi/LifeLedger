@@ -9,6 +9,7 @@ import com.example.data.local.dao.AccountDao
 import com.example.data.local.dao.ActivityLogDao
 import com.example.data.local.dao.CategoryDao
 import com.example.data.local.dao.DebtDao
+import com.example.data.local.dao.DebtPaymentDao
 import com.example.data.local.dao.HabitDao
 import com.example.data.local.dao.InvestmentDao
 import com.example.data.local.dao.JournalDao
@@ -20,6 +21,7 @@ import com.example.data.local.entity.AccountEntity
 import com.example.data.local.entity.ActivityLogEntity
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.DebtEntity
+import com.example.data.local.entity.DebtPaymentEntity
 import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.HabitLogEntity
 import com.example.data.local.entity.InvestmentEntity
@@ -36,6 +38,7 @@ import com.example.data.local.entity.TransactionEntity
         TransactionEntity::class,
         PulsaTransactionEntity::class,
         DebtEntity::class,
+        DebtPaymentEntity::class,
         InvestmentEntity::class,
         MoodLogEntity::class,
         ActivityLogEntity::class,
@@ -44,7 +47,7 @@ import com.example.data.local.entity.TransactionEntity
         HabitLogEntity::class,
         JournalEntryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -54,6 +57,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun transactionDao(): TransactionDao
     abstract fun pulsaTransactionDao(): PulsaTransactionDao
     abstract fun debtDao(): DebtDao
+    abstract fun debtPaymentDao(): DebtPaymentDao
     abstract fun investmentDao(): InvestmentDao
     abstract fun moodLogDao(): MoodLogDao
     abstract fun activityLogDao(): ActivityLogDao
@@ -72,13 +76,40 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE pulsa_transactions ADD COLUMN isPricePending INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE pulsa_transactions ADD COLUMN isRefunded INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE pulsa_transactions ADD COLUMN refundTransactionId INTEGER")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `debt_payments` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `debtId` INTEGER NOT NULL,
+                        `entryType` TEXT NOT NULL,
+                        `amount` INTEGER NOT NULL,
+                        `accountId` INTEGER,
+                        `linkedTransactionId` INTEGER,
+                        `note` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`debtId`) REFERENCES `debts`(`id`) ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_debt_payments_debtId` ON `debt_payments` (`debtId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_debt_payments_createdAt` ON `debt_payments` (`createdAt`)")
+                // Remove Phase 1 dummy sample investments only if they match exact seed note
+                db.execSQL("DELETE FROM investments WHERE (assetName = 'Reksadana Pasar Uang' AND note = 'Dana darurat jangka pendek') OR (assetName = 'Emas Antam Digital' AND note = 'Tabungan emas rutin')")
+            }
+        }
+
         fun build(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
         }

@@ -301,29 +301,7 @@ class DatabaseSeeder(private val db: AppDatabase) {
                 )
             )
 
-            // 6. Investasi
-            db.investmentDao().insertAll(
-                listOf(
-                    InvestmentEntity(
-                        assetName = "Reksadana Pasar Uang",
-                        assetType = AssetType.REKSADANA,
-                        units = 1420.5,
-                        averageBuyPrice = 1_650L,
-                        currentPrice = 1_720L,
-                        accountId = bibitId,
-                        note = "Dana darurat jangka pendek"
-                    ),
-                    InvestmentEntity(
-                        assetName = "Emas Antam Digital",
-                        assetType = AssetType.EMAS,
-                        units = 2.0,
-                        averageBuyPrice = 1_320_000L,
-                        currentPrice = 1_415_000L,
-                        accountId = bibitId,
-                        note = "Tabungan emas rutin"
-                    )
-                )
-            )
+            // 6. Investasi dimulai bersih tanpa data dummy agar user mengisi aset nyata
 
             // 7. Mood logs
             db.moodLogDao().insertAll(

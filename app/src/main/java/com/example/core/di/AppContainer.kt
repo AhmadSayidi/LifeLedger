@@ -10,7 +10,7 @@ import com.example.domain.repository.LifeLedgerRepository
 import com.example.notification.ReminderSchedulerScaffold
 
 class AppContainer(context: Context) {
-    private val appContext = context.applicationContext
+    val appContext: Context = context.applicationContext
 
     val database: AppDatabase by lazy { AppDatabase.build(appContext) }
     val seeder: DatabaseSeeder by lazy { DatabaseSeeder(database) }

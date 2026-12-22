@@ -28,14 +28,27 @@
         </activity>
 
         <receiver
-            android:name=".widget.LifeLedgerWidgetReceiver"
-            android:exported="true">
+            android:name=".widget.LedgyHabitWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_ledgy_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/lifeledger_widget_info" />
+                android:resource="@xml/ledgy_habit_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.QuickFinanceWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_finance_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/quick_finance_widget_info" />
         </receiver>
     </application>
 

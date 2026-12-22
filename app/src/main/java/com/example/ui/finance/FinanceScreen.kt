@@ -24,9 +24,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoGraph
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Handshake
 import androidx.compose.material.icons.outlined.PhoneAndroid
@@ -41,15 +45,19 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -63,6 +71,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.model.AccountType
+import com.example.core.model.AssetType
 import com.example.core.model.DebtDirection
 import com.example.core.model.DebtStatus
 import com.example.core.model.TransactionType
@@ -70,13 +79,14 @@ import com.example.core.util.IconColorCatalog
 import com.example.core.util.formatDateOnly
 import com.example.core.util.formatDateTime
 import com.example.core.util.formatRupiah
+import com.example.core.util.formatSignedRupiah
 import com.example.core.util.toIsoDate
 import com.example.core.util.todayIsoDate
-import com.example.data.import_pulsa.PulsaExcelColumns
-import com.example.data.import_pulsa.PulsaImportPreview
+import com.example.data.import_pulsa.PulsaImportReport
 import com.example.data.local.entity.AccountEntity
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.DebtEntity
+import com.example.data.local.entity.DebtPaymentEntity
 import com.example.data.local.entity.InvestmentEntity
 import com.example.data.local.entity.PulsaTransactionEntity
 import com.example.data.local.entity.TransactionEntity
@@ -92,6 +102,7 @@ import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MoneyHeroStyle
 import com.example.ui.theme.MoneyMediumStyle
 import com.example.ui.theme.MoneySmallStyle
+import kotlin.math.roundToLong
 
 private enum class DateFilterPreset(val label: String) {
     ALL("Semua Tanggal"),
@@ -107,14 +118,22 @@ fun FinanceScreen(
     state: MainUiState,
     selectedTab: Int,
     onSelectTab: (Int) -> Unit,
-    pulsaImportPreview: PulsaImportPreview?,
-    onInspectPulsaFile: (android.net.Uri) -> Unit,
-    onDismissPulsaPreview: () -> Unit,
+    pulsaImportReport: PulsaImportReport?,
+    showPulsaPriceReview: Boolean,
+    onImportPulsaFile: (android.net.Uri) -> Unit,
+    onDismissPulsaReport: () -> Unit,
+    onOpenPulsaReview: () -> Unit,
+    onDismissPulsaReview: () -> Unit,
+    onSavePulsaPrices: (List<PulsaTransactionEntity>) -> Unit,
+    onChangePulsaStatus: (Long, String, Long?) -> Unit,
     onEditTransaction: (TransactionEntity) -> Unit,
     onDeleteTransaction: (Long) -> Unit,
     onDeletePulsa: (Long) -> Unit,
-    onPayDebtQuick: (DebtEntity, Long) -> Unit,
+    onRecordDebtPayment: (DebtEntity, Long, Long?, String) -> Unit,
+    onAddDebtPrincipal: (DebtEntity, Long, String) -> Unit,
     onDeleteDebt: (Long) -> Unit,
+    onAddInvestmentTotalModal: (String, AssetType, Double, Long, Long?, Long?) -> Unit,
+    onUpdateInvestmentPrice: (InvestmentEntity, Long) -> Unit,
     onDeleteInvestment: (Long) -> Unit,
     onManageAccounts: () -> Unit,
     onManageCategories: () -> Unit,
@@ -124,11 +143,14 @@ fun FinanceScreen(
     val privacy = state.prefs.isPrivacyEnabled
     val accountMap = state.finance.accounts.associateBy { it.id }
     val categoryMap = state.finance.categories.associateBy { it.id }
+    val pendingPulsaItems = remember(state.finance.pulsaTransactions) {
+        state.finance.pulsaTransactions.filter { it.isPricePending }
+    }
 
     val importFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) onInspectPulsaFile(uri)
+        if (uri != null) onImportPulsaFile(uri)
     }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -195,6 +217,8 @@ fun FinanceScreen(
                 )
                 1 -> PulsaTabContent(
                     items = state.finance.pulsaTransactions,
+                    pendingCount = pendingPulsaItems.size,
+                    accounts = state.finance.accounts,
                     businessBalance = state.finance.balances.businessBalance,
                     privacy = privacy,
                     onPickImportFile = {
@@ -208,45 +232,45 @@ fun FinanceScreen(
                             )
                         )
                     },
+                    onOpenReview = onOpenPulsaReview,
+                    onChangeStatus = onChangePulsaStatus,
                     onDeletePulsa = onDeletePulsa
                 )
                 2 -> InvestmentTabContent(
                     investments = state.finance.investments,
+                    accounts = state.finance.accounts,
                     investAccountBalance = state.finance.balances.investmentBalance,
                     privacy = privacy,
+                    onAddInvestmentTotalModal = onAddInvestmentTotalModal,
+                    onUpdateInvestmentPrice = onUpdateInvestmentPrice,
                     onDeleteInvestment = onDeleteInvestment
                 )
                 3 -> DebtTabContent(
                     debts = state.finance.debts,
+                    debtPayments = state.finance.debtPayments,
+                    accounts = state.finance.accounts,
                     privacy = privacy,
-                    onPayDebtQuick = onPayDebtQuick,
+                    onRecordDebtPayment = onRecordDebtPayment,
+                    onAddDebtPrincipal = onAddDebtPrincipal,
                     onDeleteDebt = onDeleteDebt
                 )
             }
         }
     }
 
-    if (pulsaImportPreview != null) {
-        AlertDialog(
-            onDismissRequest = onDismissPulsaPreview,
-            title = { Text("Kerangka Impor Excel Pulsa") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(text = "File: ${pulsaImportPreview.fileName}", style = MaterialTheme.typography.titleSmall)
-                    Text(text = pulsaImportPreview.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(text = "Pemetaan 10 Kolom Riwayat_Transaksi.XLSX:", style = MaterialTheme.typography.labelMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PulsaExcelColumns.REQUIRED_HEADERS.forEach { header ->
-                            StatusPill(
-                                text = header,
-                                textColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                containerColor = MaterialTheme.colorScheme.primaryContainer
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = { Button(onClick = onDismissPulsaPreview) { Text("Mengerti") } }
+    if (pulsaImportReport != null) {
+        PulsaImportReportDialog(
+            report = pulsaImportReport,
+            onDismiss = onDismissPulsaReport,
+            onOpenReview = onOpenPulsaReview
+        )
+    }
+
+    if (showPulsaPriceReview && pendingPulsaItems.isNotEmpty()) {
+        PulsaPriceReviewSheet(
+            pendingItems = pendingPulsaItems,
+            onSavePrices = onSavePulsaPrices,
+            onDismiss = onDismissPulsaReview
         )
     }
 }
@@ -601,15 +625,24 @@ private fun PersonalTabContent(
 @Composable
 private fun PulsaTabContent(
     items: List<PulsaTransactionEntity>,
+    pendingCount: Int,
+    accounts: List<AccountEntity>,
     businessBalance: Long,
     privacy: Boolean,
     onPickImportFile: () -> Unit,
+    onOpenReview: () -> Unit,
+    onChangeStatus: (Long, String, Long?) -> Unit,
     onDeletePulsa: (Long) -> Unit
 ) {
     val semantic = LocalSemanticColors.current
-    val totalOmzet = items.filter { it.status.equals("Sukses", ignoreCase = true) }.sumOf { it.price }
-    val totalMargin = items
-        .filter { it.status.equals("Sukses", ignoreCase = true) && it.costPrice != null }
+    var editingStatusItem by remember { mutableStateOf<PulsaTransactionEntity?>(null) }
+
+    val finalizedSuccess = items.filter {
+        it.status.equals("Sukses", ignoreCase = true) && !it.isPricePending
+    }
+    val totalOmzet = finalizedSuccess.sumOf { it.price }
+    val totalMargin = finalizedSuccess
+        .filter { it.costPrice != null }
         .sumOf { it.price - (it.costPrice ?: it.price) }
 
     LazyColumn(
@@ -635,12 +668,45 @@ private fun PulsaTabContent(
                 }
             }
         }
+
+        if (pendingCount > 0) {
+            item {
+                LedgerCard(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    onClick = onOpenReview
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "$pendingCount transaksi perlu harga jual",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = "Atur markup (+Rp 2.000 / +Rp 3.000) agar laba dihitung akurat.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenReview,
+                            modifier = Modifier.testTag("pulsa_review_banner_button")
+                        ) { Text("Review") }
+                    }
+                }
+            }
+        }
+
         item {
             LedgerCard(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                 Text("Impor Riwayat_Transaksi.XLSX", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "Siap memetakan 10 kolom (ID, Produk, Provider, Nominal, ID Plgn, NO. HP, Harga, Pembayaran, Tanggal, Status).",
+                    "Otomatis membaca sheet 'Riwayat Transaksi', hanya mengimpor status SUKSES, cek duplikasi ID, dan menyimpan Harga sebagai Modal.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -648,7 +714,7 @@ private fun PulsaTabContent(
                 FilledTonalButton(onClick = onPickImportFile, modifier = Modifier.testTag("pulsa_import_excel_button")) {
                     Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Pilih File XLSX / CSV")
+                    Text("Impor File XLSX / CSV")
                 }
             }
         }
@@ -658,7 +724,7 @@ private fun PulsaTabContent(
                 EmptyStateCard(
                     icon = Icons.Outlined.PhoneAndroid,
                     title = "Belum ada transaksi pulsa",
-                    subtitle = "Catat manual lewat tombol + atau siapkan impor Excel."
+                    subtitle = "Catat manual lewat tombol + atau impor file Excel Riwayat_Transaksi.XLSX."
                 )
             }
         } else {
@@ -688,11 +754,51 @@ private fun PulsaTabContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text("${row.paymentMethod} • ${row.rawDateText.ifBlank { formatDateTime(row.transactionDate) }}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (row.costPrice != null || row.isRefunded || row.isPricePending) {
+                                Spacer(Modifier.height(6.dp))
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    row.costPrice?.let { modal ->
+                                        StatusPill(
+                                            text = "Modal ${formatRupiah(modal, privacy)}",
+                                            textColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                        )
+                                    }
+                                    if (row.isPricePending) {
+                                        StatusPill(
+                                            text = "Perlu harga jual",
+                                            textColor = semantic.business,
+                                            containerColor = semantic.businessContainer
+                                        )
+                                    }
+                                    if (row.isRefunded) {
+                                        StatusPill(
+                                            text = "Modal direfund",
+                                            textColor = semantic.transfer,
+                                            containerColor = semantic.transferContainer
+                                        )
+                                    }
+                                }
+                            }
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             PrivacyAmountText(amount = row.price, isPrivacyEnabled = privacy, style = MoneyMediumStyle)
-                            Spacer(Modifier.height(6.dp))
-                            StatusPill(text = row.status, textColor = statusFg, containerColor = statusBg)
+                            Spacer(Modifier.height(4.dp))
+                            Surface(
+                                onClick = { editingStatusItem = row },
+                                shape = RoundedCornerShape(999.dp),
+                                color = statusBg,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("pulsa_status_badge_${row.id}")
+                            ) {
+                                Text(
+                                    text = "${row.status} ▾",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = statusFg,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
                             IconButton(onClick = { onDeletePulsa(row.id) }) {
                                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus transaksi pulsa", modifier = Modifier.size(18.dp))
                             }
@@ -702,19 +808,38 @@ private fun PulsaTabContent(
             }
         }
     }
+
+    editingStatusItem?.let { item ->
+        PulsaStatusDialog(
+            item = item,
+            accounts = accounts,
+            onConfirm = { newStatus, refundAccId ->
+                onChangeStatus(item.id, newStatus, refundAccId)
+                editingStatusItem = null
+            },
+            onDismiss = { editingStatusItem = null }
+        )
+    }
 }
 
 @Composable
 private fun InvestmentTabContent(
     investments: List<InvestmentEntity>,
+    accounts: List<AccountEntity>,
     investAccountBalance: Long,
     privacy: Boolean,
+    onAddInvestmentTotalModal: (String, AssetType, Double, Long, Long?, Long?) -> Unit,
+    onUpdateInvestmentPrice: (InvestmentEntity, Long) -> Unit,
     onDeleteInvestment: (Long) -> Unit
 ) {
     val semantic = LocalSemanticColors.current
-    val totalMarket = investments.sumOf { (it.units * it.currentPrice).toLong() }
-    val totalCost = investments.sumOf { (it.units * it.averageBuyPrice).toLong() }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var editingPriceAsset by remember { mutableStateOf<InvestmentEntity?>(null) }
+
+    val totalMarket = investments.sumOf { (it.units * it.currentPrice).roundToLong() }
+    val totalCost = investments.sumOf { (it.units * it.averageBuyPrice).roundToLong() }
     val totalGain = totalMarket - totalCost
+    val totalGainPct = if (totalCost > 0L) (totalGain.toDouble() / totalCost.toDouble()) * 100.0 else 0.0
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -728,49 +853,130 @@ private fun InvestmentTabContent(
                 PrivacyAmountText(amount = totalMarket, isPrivacyEnabled = privacy, style = MoneyHeroStyle)
                 Spacer(Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Floating P/L: ${formatRupiah(totalGain, privacy)}", style = MaterialTheme.typography.labelLarge, color = if (totalGain >= 0) semantic.income else semantic.expense)
+                    Text(
+                        text = if (privacy) "Floating P/L: ••••" else "P/L: ${formatSignedRupiah(totalGain)} (${String.format("%.1f", totalGainPct)}%)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (totalGain >= 0L) semantic.income else semantic.expense
+                    )
                     Text("Kas: ${formatRupiah(investAccountBalance, privacy)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
-        item { SectionHeader(title = "Daftar Aset (${investments.size})") }
+        item {
+            SectionHeader(
+                title = "Daftar Aset (${investments.size})",
+                actionLabel = "+ Tambah Aset",
+                onActionClick = { showAddDialog = true }
+            )
+        }
         if (investments.isEmpty()) {
             item {
-                EmptyStateCard(icon = Icons.Outlined.AutoGraph, title = "Belum ada aset investasi", subtitle = "Tambahkan reksadana, saham, emas, atau deposito.")
+                EmptyStateCard(
+                    icon = Icons.Outlined.AutoGraph,
+                    title = "Belum ada aset investasi",
+                    subtitle = "Mulai tambahkan reksadana, saham, emas, atau deposito milikmu."
+                )
+            }
+            item {
+                Button(
+                    onClick = { showAddDialog = true },
+                    modifier = Modifier.fillMaxWidth().testTag("inv_empty_add_button")
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Tambah Aset Pertama")
+                }
             }
         } else {
             items(investments, key = { "inv_${it.id}" }) { asset ->
-                val value = (asset.units * asset.currentPrice).toLong()
-                val diff = value - (asset.units * asset.averageBuyPrice).toLong()
+                val modalTotal = (asset.units * asset.averageBuyPrice).roundToLong()
+                val value = (asset.units * asset.currentPrice).roundToLong()
+                val diff = value - modalTotal
+                val diffPct = if (modalTotal > 0L) (diff.toDouble() / modalTotal.toDouble()) * 100.0 else 0.0
                 LedgerCard(contentPadding = PaddingValues(14.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(asset.assetName, style = MaterialTheme.typography.titleSmall)
-                            Spacer(Modifier.height(2.dp))
+                            Spacer(Modifier.height(4.dp))
                             StatusPill(text = "${asset.assetType.label} • ${asset.units} unit", textColor = semantic.transfer, containerColor = semantic.transferContainer)
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            PrivacyAmountText(amount = value, isPrivacyEnabled = privacy, style = MoneyMediumStyle)
-                            PrivacyAmountText(amount = diff, isPrivacyEnabled = privacy, style = MoneySmallStyle, color = if (diff >= 0) semantic.income else semantic.expense, signed = true)
                         }
                         IconButton(onClick = { onDeleteInvestment(asset.id) }) {
                             Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus aset", modifier = Modifier.size(18.dp))
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("Modal Beli", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            PrivacyAmountText(amount = modalTotal, isPrivacyEnabled = privacy, style = MoneySmallStyle)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Nilai Sekarang", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            PrivacyAmountText(amount = value, isPrivacyEnabled = privacy, style = MoneySmallStyle)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("Floating P/L", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = if (privacy) "••••" else "${formatSignedRupiah(diff)} (${String.format("%.1f", diffPct)}%)",
+                                style = MoneySmallStyle,
+                                color = if (diff >= 0L) semantic.income else semantic.expense
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { editingPriceAsset = asset },
+                        modifier = Modifier.fillMaxWidth().testTag("inv_update_price_btn_${asset.id}")
+                    ) {
+                        Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Update Harga Terkini")
+                    }
                 }
             }
         }
     }
+
+    if (showAddDialog) {
+        AddInvestmentDialog(
+            accounts = accounts,
+            onAdd = { name, type, units, totalModal, currentUnit, accId ->
+                onAddInvestmentTotalModal(name, type, units, totalModal, currentUnit, accId)
+                showAddDialog = false
+            },
+            onDismiss = { showAddDialog = false }
+        )
+    }
+
+    editingPriceAsset?.let { asset ->
+        UpdateInvestmentPriceDialog(
+            asset = asset,
+            onUpdate = { newUnitPrice ->
+                onUpdateInvestmentPrice(asset, newUnitPrice)
+                editingPriceAsset = null
+            },
+            onDismiss = { editingPriceAsset = null }
+        )
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DebtTabContent(
     debts: List<DebtEntity>,
+    debtPayments: List<DebtPaymentEntity>,
+    accounts: List<AccountEntity>,
     privacy: Boolean,
-    onPayDebtQuick: (DebtEntity, Long) -> Unit,
+    onRecordDebtPayment: (DebtEntity, Long, Long?, String) -> Unit,
+    onAddDebtPrincipal: (DebtEntity, Long, String) -> Unit,
     onDeleteDebt: (Long) -> Unit
 ) {
     val semantic = LocalSemanticColors.current
+    val paymentsByDebt = remember(debtPayments) { debtPayments.groupBy { it.debtId } }
+    var paymentTarget by remember { mutableStateOf<Pair<DebtEntity, Boolean>?>(null) } // debt, isFullPayoff
+    var topUpTarget by remember { mutableStateOf<DebtEntity?>(null) }
+    var expandedHistoryIds by remember { mutableStateOf(setOf<Long>()) }
+
     val totalPiutang = debts.filter { it.direction == DebtDirection.PIUTANG }.sumOf { (it.principalAmount - it.paidAmount).coerceAtLeast(0L) }
     val totalHutang = debts.filter { it.direction == DebtDirection.HUTANG }.sumOf { (it.principalAmount - it.paidAmount).coerceAtLeast(0L) }
 
@@ -803,6 +1009,9 @@ private fun DebtTabContent(
                 val remaining = (debt.principalAmount - debt.paidAmount).coerceAtLeast(0L)
                 val progress = if (debt.principalAmount == 0L) 1f else debt.paidAmount.toFloat() / debt.principalAmount.toFloat()
                 val isPiutang = debt.direction == DebtDirection.PIUTANG
+                val history = paymentsByDebt[debt.id].orEmpty()
+                val isExpanded = debt.id in expandedHistoryIds
+
                 LedgerCard(contentPadding = PaddingValues(14.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -831,18 +1040,115 @@ private fun DebtTabContent(
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Sisa: ${formatRupiah(remaining, privacy)}", style = MaterialTheme.typography.labelLarge)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (remaining > 0L) {
-                                TextButton(onClick = { onPayDebtQuick(debt, remaining) }) { Text("Lunasi") }
-                            }
-                            IconButton(onClick = { onDeleteDebt(debt.id) }) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus catatan", modifier = Modifier.size(18.dp))
+                        Column {
+                            Text("Sisa: ${formatRupiah(remaining, privacy)}", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                "Pokok ${formatRupiah(debt.principalAmount, privacy)} • Terbayar ${formatRupiah(debt.paidAmount, privacy)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { onDeleteDebt(debt.id) }) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus catatan", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (remaining > 0L) {
+                            FilledTonalButton(
+                                onClick = { paymentTarget = debt to false },
+                                modifier = Modifier.testTag("debt_cicil_btn_${debt.id}")
+                            ) { Text("Cicil / Bayar") }
+                        }
+                        OutlinedButton(
+                            onClick = { topUpTarget = debt },
+                            modifier = Modifier.testTag("debt_topup_btn_${debt.id}")
+                        ) { Text("Tambah Nominal") }
+                        if (remaining > 0L) {
+                            TextButton(
+                                onClick = { paymentTarget = debt to true },
+                                modifier = Modifier.testTag("debt_lunasi_btn_${debt.id}")
+                            ) { Text("Lunasi") }
+                        }
+                    }
+                    if (history.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                expandedHistoryIds = if (isExpanded) expandedHistoryIds - debt.id else expandedHistoryIds + debt.id
+                            },
+                            modifier = Modifier.padding(top = 4.dp)
+                        ) {
+                            Text("Riwayat Cicilan / Penambahan (${history.size})")
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        AnimatedVisibility(visible = isExpanded) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                history.forEach { entry ->
+                                    val isTopUp = entry.entryType == "TOP_UP"
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (isTopUp) "Tambah Nominal" else "Pembayaran / Cicilan",
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                            Text(
+                                                text = buildString {
+                                                    append(formatDateTime(entry.createdAt))
+                                                    if (entry.note.isNotBlank()) append(" • ${entry.note}")
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text(
+                                            text = (if (isTopUp) "+" else "-") + formatRupiah(entry.amount, privacy),
+                                            style = MoneySmallStyle,
+                                            color = if (isTopUp) semantic.business else semantic.income
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    paymentTarget?.let { (debt, isFull) ->
+        DebtPaymentDialog(
+            debt = debt,
+            accounts = accounts,
+            isFullPayoff = isFull,
+            onConfirm = { amount, accId, note ->
+                onRecordDebtPayment(debt, amount, accId, note)
+                paymentTarget = null
+            },
+            onDismiss = { paymentTarget = null }
+        )
+    }
+
+    topUpTarget?.let { debt ->
+        DebtTopUpDialog(
+            debt = debt,
+            onConfirm = { extra, note ->
+                onAddDebtPrincipal(debt, extra, note)
+                topUpTarget = null
+            },
+            onDismiss = { topUpTarget = null }
+        )
     }
 }

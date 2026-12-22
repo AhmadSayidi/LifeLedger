@@ -19,11 +19,12 @@ import com.example.core.util.formatDateTime
 import com.example.core.util.moodEmojiAndLabel
 import com.example.core.util.todayIsoDate
 import com.example.data.backup.BackupSummary
-import com.example.data.import_pulsa.PulsaImportPreview
+import com.example.data.import_pulsa.PulsaImportReport
 import com.example.data.local.entity.AccountEntity
 import com.example.data.local.entity.ActivityLogEntity
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.DebtEntity
+import com.example.data.local.entity.DebtPaymentEntity
 import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.InvestmentEntity
 import com.example.data.local.entity.JournalEntryEntity
@@ -33,6 +34,8 @@ import com.example.data.local.entity.ScheduleEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.domain.usecase.BalanceCalculator
 import com.example.security.PinHasher
+import com.example.widget.WidgetUpdater
+import kotlin.math.roundToLong
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -51,8 +54,11 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     private val _toastMessage = MutableSharedFlow<String>()
     val toastMessage: SharedFlow<String> = _toastMessage.asSharedFlow()
 
-    private val _pulsaImportPreview = MutableStateFlow<PulsaImportPreview?>(null)
-    val pulsaImportPreview: StateFlow<PulsaImportPreview?> = _pulsaImportPreview.asStateFlow()
+    private val _pulsaImportReport = MutableStateFlow<PulsaImportReport?>(null)
+    val pulsaImportReport: StateFlow<PulsaImportReport?> = _pulsaImportReport.asStateFlow()
+
+    private val _showPulsaPriceReview = MutableStateFlow(false)
+    val showPulsaPriceReview: StateFlow<Boolean> = _showPulsaPriceReview.asStateFlow()
 
     private val financeFlow = combine(
         repo.activeAccounts,
@@ -60,6 +66,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         repo.allTransactions,
         repo.allPulsaTransactions,
         repo.allDebts,
+        repo.allDebtPayments,
         repo.allInvestments
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -73,7 +80,9 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         @Suppress("UNCHECKED_CAST")
         val debts = values[4] as List<DebtEntity>
         @Suppress("UNCHECKED_CAST")
-        val investments = values[5] as List<InvestmentEntity>
+        val debtPayments = values[5] as List<DebtPaymentEntity>
+        @Suppress("UNCHECKED_CAST")
+        val investments = values[6] as List<InvestmentEntity>
 
         FinanceSnapshot(
             accounts = accounts,
@@ -81,6 +90,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             transactions = transactions,
             pulsaTransactions = pulsa,
             debts = debts,
+            debtPayments = debtPayments,
             investments = investments,
             balances = BalanceCalculator.calculate(accounts, transactions)
         )
@@ -144,6 +154,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setWidgetMaskBalances(enabled: Boolean) = viewModelScope.launch {
         prefsStore.setWidgetMaskBalances(enabled)
+        WidgetUpdater.refreshAll(container.appContext)
     }
 
     fun saveNewPin(pin: String) = viewModelScope.launch {
@@ -200,15 +211,46 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             }
     }
 
-    // --- Pulsa Import Scaffold ---
-    fun inspectPulsaImportFile(uri: Uri) = viewModelScope.launch {
-        container.pulsaImportCoordinator.inspectSelectedFile(uri)
-            .onSuccess { preview -> _pulsaImportPreview.value = preview }
-            .onFailure { _toastMessage.emit("Gagal membaca file: ${it.localizedMessage}") }
+    // --- Real Pulsa Excel Import & Review Harga Jual ---
+    fun importPulsaExcel(uri: Uri) = viewModelScope.launch {
+        val existingIds = repo.getAllPulsaExternalIds()
+        val businessAccId = uiState.value.finance.accounts.firstOrNull { it.type == AccountType.BISNIS }?.id
+        container.pulsaImportCoordinator.parseExcelFile(uri, existingIds, businessAccId)
+            .onSuccess { report ->
+                if (report.importedItems.isNotEmpty()) {
+                    repo.importPulsaBatch(report.importedItems)
+                    _showPulsaPriceReview.value = true
+                }
+                _pulsaImportReport.value = report
+            }
+            .onFailure {
+                _toastMessage.emit("Gagal membaca Excel/CSV: ${it.localizedMessage ?: "format tidak didukung"}")
+            }
     }
 
-    fun dismissPulsaImportPreview() {
-        _pulsaImportPreview.value = null
+    fun dismissPulsaImportReport() {
+        _pulsaImportReport.value = null
+    }
+
+    fun openPulsaPriceReview() {
+        _showPulsaPriceReview.value = true
+    }
+
+    fun dismissPulsaPriceReview() {
+        _showPulsaPriceReview.value = false
+    }
+
+    fun applyPulsaSellPrices(updates: List<PulsaTransactionEntity>) = viewModelScope.launch {
+        if (updates.isEmpty()) return@launch
+        repo.updatePulsaSellPrices(updates)
+        _showPulsaPriceReview.value = false
+        _toastMessage.emit("${updates.size} harga jual pulsa tersimpan & laba diperbarui.")
+    }
+
+    fun changePulsaStatus(pulsaId: Long, newStatus: String, refundAccountId: Long?) = viewModelScope.launch {
+        val msg = repo.changePulsaStatus(pulsaId, newStatus, refundAccountId)
+        WidgetUpdater.refreshAll(container.appContext)
+        _toastMessage.emit(msg)
     }
 
     // --- Accounts CRUD ---
@@ -230,11 +272,13 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                 colorHex = colorHex
             )
         )
+        WidgetUpdater.refreshAll(container.appContext)
         _toastMessage.emit(if (id == 0L) "Rekening ditambahkan." else "Rekening diperbarui.")
     }
 
     fun archiveAccount(id: Long) = viewModelScope.launch {
         repo.deleteOrArchiveAccount(id)
+        WidgetUpdater.refreshAll(container.appContext)
         _toastMessage.emit("Rekening diarsipkan.")
     }
 
@@ -292,6 +336,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                 occurredAt = occurredAt
             )
         )
+        WidgetUpdater.refreshAll(container.appContext)
         _toastMessage.emit(
             if (id == 0L) "Transaksi tersimpan & saldo diperbarui."
             else "Transaksi diperbarui & saldo dihitung ulang."
@@ -300,6 +345,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
 
     fun deleteTransaction(id: Long) = viewModelScope.launch {
         repo.deleteTransaction(id)
+        WidgetUpdater.refreshAll(container.appContext)
         _toastMessage.emit("Transaksi dihapus & saldo dihitung ulang.")
     }
 
@@ -341,6 +387,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
 
     fun deletePulsa(id: Long) = viewModelScope.launch {
         repo.deletePulsaTransaction(id)
+        WidgetUpdater.refreshAll(container.appContext)
         _toastMessage.emit("Transaksi pulsa dihapus.")
     }
 
@@ -366,10 +413,23 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         _toastMessage.emit("Catatan ${direction.label.lowercase()} tersimpan.")
     }
 
-    fun recordDebtPayment(debt: DebtEntity, amount: Long) = viewModelScope.launch {
+    fun recordDebtPayment(
+        debt: DebtEntity,
+        amount: Long,
+        accountId: Long? = debt.accountId,
+        note: String = ""
+    ) = viewModelScope.launch {
         if (amount <= 0L) return@launch
-        repo.recordDebtPayment(debt, amount)
-        _toastMessage.emit("Pembayaran dicatat.")
+        repo.recordDebtPayment(debt, amount, accountId, note)
+        WidgetUpdater.refreshAll(container.appContext)
+        val remaining = (debt.principalAmount - debt.paidAmount - amount).coerceAtLeast(0L)
+        _toastMessage.emit(if (remaining == 0L) "${debt.personName} lunas!" else "Cicilan dicatat & saldo diperbarui.")
+    }
+
+    fun addDebtPrincipal(debt: DebtEntity, extraAmount: Long, note: String = "") = viewModelScope.launch {
+        if (extraAmount <= 0L) return@launch
+        repo.addDebtPrincipal(debt, extraAmount, note)
+        _toastMessage.emit("Nominal ${debt.direction.label.lowercase()} ditambah.")
     }
 
     fun deleteDebt(id: Long) = viewModelScope.launch {
@@ -399,6 +459,38 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             )
         )
         _toastMessage.emit("Aset investasi tersimpan.")
+    }
+
+    fun saveInvestmentTotalModal(
+        assetName: String,
+        assetType: AssetType,
+        units: Double,
+        totalModalBeli: Long,
+        currentUnitPrice: Long? = null,
+        accountId: Long? = null,
+        note: String = ""
+    ) = viewModelScope.launch {
+        if (units <= 0.0 || totalModalBeli <= 0L) return@launch
+        val avgPrice = (totalModalBeli.toDouble() / units).roundToLong().coerceAtLeast(1L)
+        val current = currentUnitPrice?.takeIf { it > 0L } ?: avgPrice
+        repo.saveInvestment(
+            InvestmentEntity(
+                assetName = assetName.trim(),
+                assetType = assetType,
+                units = units,
+                averageBuyPrice = avgPrice,
+                currentPrice = current,
+                accountId = accountId,
+                note = note.trim()
+            )
+        )
+        _toastMessage.emit("Aset investasi ditambahkan.")
+    }
+
+    fun updateInvestmentPrice(asset: InvestmentEntity, newUnitPrice: Long) = viewModelScope.launch {
+        if (newUnitPrice <= 0L) return@launch
+        repo.saveInvestment(asset.copy(currentPrice = newUnitPrice, updatedAt = System.currentTimeMillis()))
+        _toastMessage.emit("Harga terkini ${asset.assetName} diperbarui.")
     }
 
     fun deleteInvestment(id: Long) = viewModelScope.launch {
@@ -480,11 +572,13 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                 targetPerWeek = targetPerWeek.coerceIn(1, 7)
             )
         )
+        WidgetUpdater.refreshAll(container.appContext)
         _toastMessage.emit("Kebiasaan baru ditambahkan.")
     }
 
     fun toggleHabitForDate(habitId: Long, isoDate: String = todayIsoDate()) = viewModelScope.launch {
         repo.toggleHabitForDate(habitId, isoDate)
+        WidgetUpdater.refreshAll(container.appContext)
     }
 
     fun toggleHabitToday(habitId: Long) = toggleHabitForDate(habitId, todayIsoDate())
@@ -492,6 +586,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     fun toggleFreezeForDate(habitId: Long, isoDate: String) = viewModelScope.launch {
         val changed = repo.toggleFreezeForDate(habitId, isoDate)
         if (changed) {
+            WidgetUpdater.refreshAll(container.appContext)
             _toastMessage.emit("Status Streak Freeze diperbarui untuk $isoDate.")
         } else {
             _toastMessage.emit("Tidak bisa memakai Freeze (token habis atau hari sudah selesai).")
@@ -505,6 +600,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
 
     fun deleteHabit(id: Long) = viewModelScope.launch {
         repo.deleteHabit(id)
+        WidgetUpdater.refreshAll(container.appContext)
     }
 
     // --- Journal ---
@@ -528,11 +624,13 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                 tags = tags.trim()
             )
         )
+        WidgetUpdater.refreshAll(container.appContext)
         _toastMessage.emit("Jurnal tersimpan untuk $entryDate.")
     }
 
     fun deleteJournal(id: Long) = viewModelScope.launch {
         repo.deleteJournalEntry(id)
+        WidgetUpdater.refreshAll(container.appContext)
         _toastMessage.emit("Entri jurnal dihapus.")
     }
 

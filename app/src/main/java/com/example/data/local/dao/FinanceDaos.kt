@@ -117,17 +117,26 @@ interface PulsaTransactionDao {
     @Query("SELECT * FROM pulsa_transactions ORDER BY transactionDate DESC, id DESC")
     suspend fun getAllOnce(): List<PulsaTransactionEntity>
 
+    @Query("SELECT externalId FROM pulsa_transactions")
+    suspend fun getAllExternalIds(): List<String>
+
+    @Query("SELECT * FROM pulsa_transactions WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): PulsaTransactionEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(item: PulsaTransactionEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertAllIgnoreDuplicates(items: List<PulsaTransactionEntity>)
+    suspend fun insertAllIgnoreDuplicates(items: List<PulsaTransactionEntity>): List<Long>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAllReplace(items: List<PulsaTransactionEntity>)
 
     @Update
     suspend fun update(item: PulsaTransactionEntity)
+
+    @Update
+    suspend fun updateAll(items: List<PulsaTransactionEntity>)
 
     @Query("DELETE FROM pulsa_transactions WHERE id = :id")
     suspend fun deleteById(id: Long)
@@ -157,6 +166,27 @@ interface DebtDao {
     suspend fun deleteById(id: Long)
 
     @Query("DELETE FROM debts")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface DebtPaymentDao {
+    @Query("SELECT * FROM debt_payments ORDER BY createdAt DESC, id DESC")
+    fun observeAll(): Flow<List<com.example.data.local.entity.DebtPaymentEntity>>
+
+    @Query("SELECT * FROM debt_payments ORDER BY createdAt DESC, id DESC")
+    suspend fun getAllOnce(): List<com.example.data.local.entity.DebtPaymentEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(payment: com.example.data.local.entity.DebtPaymentEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(payments: List<com.example.data.local.entity.DebtPaymentEntity>)
+
+    @Query("DELETE FROM debt_payments WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM debt_payments")
     suspend fun deleteAll()
 }
 

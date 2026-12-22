@@ -3,13 +3,10 @@ package com.example.data.import_pulsa
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.example.data.local.entity.PulsaTransactionEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * Expected column mapping contract for Riwayat_Transaksi.XLSX import (Phase 1 scaffold).
- * Phase 2 can plug an XLSX/POI/XML ZIP reader directly into this interface without changing UI.
- */
 object PulsaExcelColumns {
     val REQUIRED_HEADERS: List<String> = listOf(
         "ID",
@@ -25,64 +22,70 @@ object PulsaExcelColumns {
     )
 }
 
-data class PulsaImportPreview(
+data class PulsaImportReport(
     val fileName: String,
-    val fileSizeBytes: Long,
-    val isXlsxFile: Boolean,
-    val detectedHeaders: List<String>,
-    val rowCountEstimate: Int,
-    val notes: String
+    val sheetName: String,
+    val totalDataRows: Int,
+    val importedCount: Int,
+    val skippedNonSuccess: Int,
+    val skippedDuplicates: Int,
+    val skippedInvalid: Int,
+    val importedItems: List<PulsaTransactionEntity>
 )
 
 class PulsaImportCoordinator(private val context: Context) {
 
-    suspend fun inspectSelectedFile(uri: Uri): Result<PulsaImportPreview> = withContext(Dispatchers.IO) {
+    suspend fun parseExcelFile(
+        uri: Uri,
+        existingExternalIds: Set<String>,
+        businessAccountId: Long?
+    ): Result<PulsaImportReport> = withContext(Dispatchers.IO) {
         runCatching {
-            var name = "file_terpilih"
-            var size = 0L
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (cursor.moveToFirst()) {
-                    if (nameIndex >= 0) name = cursor.getString(nameIndex) ?: name
-                    if (sizeIndex >= 0) size = cursor.getLong(sizeIndex)
+            val fileName = resolveFileName(uri)
+            val batchId = "IMP-${System.currentTimeMillis() % 1_000_000}"
+            val parsed = XlsxPulsaParser.parseUri(
+                context = context,
+                uri = uri,
+                fileName = fileName,
+                importBatchId = batchId,
+                businessAccountId = businessAccountId
+            ).getOrThrow()
+
+            val uniqueNew = mutableListOf<PulsaTransactionEntity>()
+            val seen = existingExternalIds.map { it.trim().lowercase() }.toMutableSet()
+            var duplicates = 0
+
+            for (item in parsed.successRows) {
+                val key = item.externalId.trim().lowercase()
+                if (key in seen) {
+                    duplicates++
+                } else {
+                    seen.add(key)
+                    uniqueNew.add(item)
                 }
             }
 
-            val lower = name.lowercase()
-            val isXlsx = lower.endsWith(".xlsx") || lower.endsWith(".xls")
-            if (isXlsx) {
-                PulsaImportPreview(
-                    fileName = name,
-                    fileSizeBytes = size,
-                    isXlsxFile = true,
-                    detectedHeaders = PulsaExcelColumns.REQUIRED_HEADERS,
-                    rowCountEstimate = 0,
-                    notes = "File Excel terdeteksi dan siap dipetakan ke 10 kolom tabel Bisnis Pulsa. " +
-                        "Parser XLSX otomatis akan diaktifkan pada Tahap 2."
-                )
-            } else {
-                val lines = context.contentResolver.openInputStream(uri)?.use { stream ->
-                    stream.bufferedReader(Charsets.UTF_8).readLines()
-                }.orEmpty()
-                val headers = lines.firstOrNull()
-                    ?.split(',', ';')
-                    ?.map { it.trim().removeSurrounding("\"") }
-                    ?.filter { it.isNotEmpty() }
-                    .orEmpty()
-                PulsaImportPreview(
-                    fileName = name,
-                    fileSizeBytes = size,
-                    isXlsxFile = false,
-                    detectedHeaders = headers.ifEmpty { PulsaExcelColumns.REQUIRED_HEADERS },
-                    rowCountEstimate = (lines.size - 1).coerceAtLeast(0),
-                    notes = if (headers.isNotEmpty()) {
-                        "Header berhasil dibaca. Verifikasi kecocokan 10 kolom sebelum impor penuh di Tahap 2."
-                    } else {
-                        "Format file belum berisi baris header yang terbaca."
-                    }
-                )
+            PulsaImportReport(
+                fileName = fileName,
+                sheetName = parsed.sheetName,
+                totalDataRows = parsed.totalDataRows,
+                importedCount = uniqueNew.size,
+                skippedNonSuccess = parsed.skippedNonSuccess,
+                skippedDuplicates = duplicates,
+                skippedInvalid = parsed.skippedEmptyOrInvalid,
+                importedItems = uniqueNew
+            )
+        }
+    }
+
+    private fun resolveFileName(uri: Uri): String {
+        var name = "Riwayat_Transaksi.XLSX"
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (cursor.moveToFirst() && idx >= 0) {
+                name = cursor.getString(idx) ?: name
             }
         }
+        return name
     }
 }

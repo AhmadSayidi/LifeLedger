@@ -1,4 +1,8 @@
 <resources>
     <string name="app_name">LifeLedger</string>
     <string name="widget_description">Ringkasan saldo Pribadi, Bisnis, dan Investasi LifeLedger</string>
+    <string name="widget_ledgy_label">LifeLedger: Habit &amp; Ledgy</string>
+    <string name="widget_ledgy_desc">Maskot Ledgy, streak harian ala Duolingo, 7 hari progress &amp; tombol cek cepat.</string>
+    <string name="widget_finance_label">LifeLedger: Quick Keuangan</string>
+    <string name="widget_finance_desc">Ringkasan saldo Pribadi &amp; Bisnis Pulsa dengan pintasan + Transaksi &amp; + Pulsa.</string>
 </resources>

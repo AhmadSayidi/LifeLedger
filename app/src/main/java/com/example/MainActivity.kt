@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -83,9 +84,12 @@ private enum class OverlayRoute {
 }
 
 class MainActivity : ComponentActivity() {
+    private val pendingQuickAddExtra = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        pendingQuickAddExtra.value = intent?.getStringExtra(EXTRA_QUICK_ADD_MODE)
         val container = (application as LifeLedgerApp).container
 
         setContent {
@@ -112,20 +116,40 @@ class MainActivity : ComponentActivity() {
                         onUnlocked = { isUnlocked = true }
                     )
                 } else {
-                    LifeLedgerRootScaffold(vm = vm, isDarkActive = isDark)
+                    LifeLedgerRootScaffold(
+                        vm = vm,
+                        isDarkActive = isDark,
+                        pendingQuickAddExtra = pendingQuickAddExtra.value,
+                        onConsumeQuickAddExtra = { pendingQuickAddExtra.value = null }
+                    )
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(EXTRA_QUICK_ADD_MODE)?.let {
+            pendingQuickAddExtra.value = it
+        }
+    }
+
+    companion object {
+        const val EXTRA_QUICK_ADD_MODE = "com.example.lifeledger.EXTRA_QUICK_ADD_MODE"
     }
 }
 
 @Composable
 private fun LifeLedgerRootScaffold(
     vm: LifeLedgerViewModel,
-    isDarkActive: Boolean
+    isDarkActive: Boolean,
+    pendingQuickAddExtra: String?,
+    onConsumeQuickAddExtra: () -> Unit
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
-    val pulsaImportPreview by vm.pulsaImportPreview.collectAsStateWithLifecycle()
+    val pulsaImportReport by vm.pulsaImportReport.collectAsStateWithLifecycle()
+    val showPulsaPriceReview by vm.showPulsaPriceReview.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var currentTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
@@ -134,6 +158,25 @@ private fun LifeLedgerRootScaffold(
     var overlay by rememberSaveable { mutableStateOf(OverlayRoute.NONE) }
     var quickAddMode by remember { mutableStateOf<QuickAddMode?>(null) }
     var editingTransaction by remember { mutableStateOf<com.example.data.local.entity.TransactionEntity?>(null) }
+
+    LaunchedEffect(pendingQuickAddExtra) {
+        when (pendingQuickAddExtra) {
+            "TRANSACTION" -> {
+                overlay = OverlayRoute.NONE
+                currentTab = MainTab.FINANCE
+                financeSubTab = 0
+                quickAddMode = QuickAddMode.TRANSACTION
+                onConsumeQuickAddExtra()
+            }
+            "PULSA" -> {
+                overlay = OverlayRoute.NONE
+                currentTab = MainTab.FINANCE
+                financeSubTab = 1
+                quickAddMode = QuickAddMode.PULSA
+                onConsumeQuickAddExtra()
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         vm.toastMessage.collect { message ->
@@ -281,14 +324,24 @@ private fun LifeLedgerRootScaffold(
                             state = state,
                             selectedTab = financeSubTab,
                             onSelectTab = { financeSubTab = it },
-                            pulsaImportPreview = pulsaImportPreview,
-                            onInspectPulsaFile = { uri -> vm.inspectPulsaImportFile(uri) },
-                            onDismissPulsaPreview = { vm.dismissPulsaImportPreview() },
+                            pulsaImportReport = pulsaImportReport,
+                            showPulsaPriceReview = showPulsaPriceReview,
+                            onImportPulsaFile = { uri -> vm.importPulsaExcel(uri) },
+                            onDismissPulsaReport = { vm.dismissPulsaImportReport() },
+                            onOpenPulsaReview = { vm.openPulsaPriceReview() },
+                            onDismissPulsaReview = { vm.dismissPulsaPriceReview() },
+                            onSavePulsaPrices = { updates -> vm.applyPulsaSellPrices(updates) },
+                            onChangePulsaStatus = { id, status, accId -> vm.changePulsaStatus(id, status, accId) },
                             onEditTransaction = { tx -> editingTransaction = tx },
                             onDeleteTransaction = { vm.deleteTransaction(it) },
                             onDeletePulsa = { vm.deletePulsa(it) },
-                            onPayDebtQuick = { debt, remaining -> vm.recordDebtPayment(debt, remaining) },
+                            onRecordDebtPayment = { debt, amount, accId, note -> vm.recordDebtPayment(debt, amount, accId, note) },
+                            onAddDebtPrincipal = { debt, extra, note -> vm.addDebtPrincipal(debt, extra, note) },
                             onDeleteDebt = { vm.deleteDebt(it) },
+                            onAddInvestmentTotalModal = { name, type, units, totalModal, currentUnit, accId ->
+                                vm.saveInvestmentTotalModal(name, type, units, totalModal, currentUnit, accId)
+                            },
+                            onUpdateInvestmentPrice = { asset, newUnitPrice -> vm.updateInvestmentPrice(asset, newUnitPrice) },
                             onDeleteInvestment = { vm.deleteInvestment(it) },
                             onManageAccounts = { overlay = OverlayRoute.MANAGE_ACCOUNTS },
                             onManageCategories = { overlay = OverlayRoute.MANAGE_CATEGORIES }

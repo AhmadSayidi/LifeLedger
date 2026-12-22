@@ -1,13 +1,16 @@
 package com.example.domain.repository
 
 import androidx.room.withTransaction
+import com.example.core.model.DebtDirection
 import com.example.core.model.DebtStatus
+import com.example.core.model.TransactionType
 import com.example.core.util.todayIsoDate
 import com.example.data.local.db.AppDatabase
 import com.example.data.local.entity.AccountEntity
 import com.example.data.local.entity.ActivityLogEntity
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.DebtEntity
+import com.example.data.local.entity.DebtPaymentEntity
 import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.HabitLogEntity
 import com.example.data.local.entity.InvestmentEntity
@@ -54,31 +57,184 @@ class LifeLedgerRepository(private val db: AppDatabase) {
 
     // --- Bisnis Pulsa ---
     val allPulsaTransactions: Flow<List<PulsaTransactionEntity>> = db.pulsaTransactionDao().observeAll()
+    suspend fun getAllPulsaExternalIds(): Set<String> =
+        db.pulsaTransactionDao().getAllExternalIds().toSet()
+
     suspend fun savePulsaTransaction(item: PulsaTransactionEntity): Long =
         if (item.id == 0L) db.pulsaTransactionDao().insert(item)
         else {
             db.pulsaTransactionDao().update(item)
             item.id
         }
-    suspend fun deletePulsaTransaction(id: Long) = db.pulsaTransactionDao().deleteById(id)
 
-    // --- Hutang & Piutang ---
+    suspend fun importPulsaBatch(items: List<PulsaTransactionEntity>): Int =
+        if (items.isEmpty()) 0
+        else db.pulsaTransactionDao().insertAllIgnoreDuplicates(items).count { it != -1L }
+
+    suspend fun updatePulsaSellPrices(updates: List<PulsaTransactionEntity>) {
+        if (updates.isEmpty()) return
+        db.pulsaTransactionDao().updateAll(updates.map { it.copy(isPricePending = false) })
+    }
+
+    /**
+     * Switches a Pulsa transaction's status between Sukses, Pending, and Gagal.
+     * - Changing to Gagal automatically refunds modal (costPrice ?: price) into the chosen Business account once.
+     * - Changing back from Gagal to Sukses/Pending removes the linked refund transaction so balances stay exact.
+     */
+    suspend fun changePulsaStatus(
+        pulsaId: Long,
+        newStatus: String,
+        refundAccountId: Long?
+    ): String = db.withTransaction {
+        val current = db.pulsaTransactionDao().getById(pulsaId) ?: return@withTransaction "Transaksi tidak ditemukan."
+        val targetNorm = newStatus.trim()
+        val wasFailed = current.status.equals("Gagal", ignoreCase = true)
+        val isNowFailed = targetNorm.equals("Gagal", ignoreCase = true)
+
+        if (isNowFailed) {
+            var refunded = current.isRefunded
+            var refundTxId = current.refundTransactionId
+            val targetAcc = refundAccountId ?: current.accountId
+            val refundAmount = current.costPrice ?: current.price
+            if (!refunded && targetAcc != null && refundAmount > 0L) {
+                refundTxId = db.transactionDao().insert(
+                    TransactionEntity(
+                        type = TransactionType.PEMASUKAN,
+                        amount = refundAmount,
+                        accountId = targetAcc,
+                        title = "Refund Modal Pulsa (${current.product})",
+                        note = "Auto-refund transaksi Gagal ID: ${current.externalId}",
+                        occurredAt = System.currentTimeMillis()
+                    )
+                )
+                refunded = true
+            }
+            db.pulsaTransactionDao().update(
+                current.copy(
+                    status = "Gagal",
+                    isRefunded = refunded,
+                    refundTransactionId = refundTxId,
+                    accountId = targetAcc ?: current.accountId
+                )
+            )
+            if (refunded && refundTxId != null) "Status Gagal — modal direfund ke rekening Bisnis."
+            else "Status diubah ke Gagal."
+        } else {
+            // Reversing from Gagal removes the auto-refund entry to keep balance accurate
+            if (wasFailed && current.refundTransactionId != null) {
+                db.transactionDao().deleteById(current.refundTransactionId)
+            }
+            db.pulsaTransactionDao().update(
+                current.copy(
+                    status = targetNorm,
+                    isRefunded = false,
+                    refundTransactionId = null
+                )
+            )
+            "Status diubah ke $targetNorm."
+        }
+    }
+
+    suspend fun deletePulsaTransaction(id: Long) = db.withTransaction {
+        val existing = db.pulsaTransactionDao().getById(id)
+        if (existing?.refundTransactionId != null) {
+            db.transactionDao().deleteById(existing.refundTransactionId)
+        }
+        db.pulsaTransactionDao().deleteById(id)
+    }
+
+    // --- Hutang & Piutang + Riwayat Cicilan ---
     val allDebts: Flow<List<DebtEntity>> = db.debtDao().observeAll()
+    val allDebtPayments: Flow<List<DebtPaymentEntity>> = db.debtPaymentDao().observeAll()
+
     suspend fun saveDebt(debt: DebtEntity): Long =
         if (debt.id == 0L) db.debtDao().insert(debt)
         else {
             db.debtDao().update(debt.copy(updatedAt = System.currentTimeMillis()))
             debt.id
         }
-    suspend fun recordDebtPayment(debt: DebtEntity, paymentAmount: Long) {
-        val newPaid = (debt.paidAmount + paymentAmount).coerceIn(0L, debt.principalAmount)
+
+    suspend fun recordDebtPayment(
+        debt: DebtEntity,
+        paymentAmount: Long,
+        accountId: Long? = debt.accountId,
+        note: String = ""
+    ) = db.withTransaction {
+        if (paymentAmount <= 0L) return@withTransaction
+        val appliedAmount = paymentAmount.coerceAtMost((debt.principalAmount - debt.paidAmount).coerceAtLeast(0L))
+        if (appliedAmount <= 0L) return@withTransaction
+
+        val newPaid = (debt.paidAmount + appliedAmount).coerceIn(0L, debt.principalAmount)
         val newStatus = when {
             newPaid >= debt.principalAmount -> DebtStatus.LUNAS
             newPaid > 0L -> DebtStatus.SEBAGIAN
             else -> DebtStatus.BELUM_LUNAS
         }
-        db.debtDao().update(debt.copy(paidAmount = newPaid, status = newStatus, updatedAt = System.currentTimeMillis()))
+
+        val linkedTxId = accountId?.let { accId ->
+            db.transactionDao().insert(
+                TransactionEntity(
+                    type = if (debt.direction == DebtDirection.PIUTANG) TransactionType.PEMASUKAN else TransactionType.PENGELUARAN,
+                    amount = appliedAmount,
+                    accountId = accId,
+                    title = if (debt.direction == DebtDirection.PIUTANG) "Terima Cicilan (${debt.personName})" else "Bayar Hutang (${debt.personName})",
+                    note = note.ifBlank { "Pembayaran ${debt.direction.label}" },
+                    occurredAt = System.currentTimeMillis()
+                )
+            )
+        }
+
+        db.debtPaymentDao().insert(
+            DebtPaymentEntity(
+                debtId = debt.id,
+                entryType = "PAYMENT",
+                amount = appliedAmount,
+                accountId = accountId,
+                linkedTransactionId = linkedTxId,
+                note = note.trim()
+            )
+        )
+        db.debtDao().update(
+            debt.copy(
+                paidAmount = newPaid,
+                status = newStatus,
+                accountId = accountId ?: debt.accountId,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
     }
+
+    suspend fun addDebtPrincipal(
+        debt: DebtEntity,
+        extraAmount: Long,
+        note: String = ""
+    ) = db.withTransaction {
+        if (extraAmount <= 0L) return@withTransaction
+        val newPrincipal = debt.principalAmount + extraAmount
+        val newStatus = when {
+            debt.paidAmount >= newPrincipal -> DebtStatus.LUNAS
+            debt.paidAmount > 0L -> DebtStatus.SEBAGIAN
+            else -> DebtStatus.BELUM_LUNAS
+        }
+        db.debtPaymentDao().insert(
+            DebtPaymentEntity(
+                debtId = debt.id,
+                entryType = "TOP_UP",
+                amount = extraAmount,
+                accountId = debt.accountId,
+                linkedTransactionId = null,
+                note = note.trim().ifBlank { "Penambahan nominal ${debt.direction.label.lowercase()}" }
+            )
+        )
+        db.debtDao().update(
+            debt.copy(
+                principalAmount = newPrincipal,
+                status = newStatus,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
     suspend fun deleteDebt(id: Long) = db.debtDao().deleteById(id)
 
     // --- Investasi ---

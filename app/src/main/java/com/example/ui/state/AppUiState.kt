@@ -4,6 +4,7 @@ import com.example.data.local.entity.AccountEntity
 import com.example.data.local.entity.ActivityLogEntity
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.DebtEntity
+import com.example.data.local.entity.DebtPaymentEntity
 import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.HabitLogEntity
 import com.example.data.local.entity.InvestmentEntity
@@ -21,6 +22,7 @@ data class FinanceSnapshot(
     val transactions: List<TransactionEntity> = emptyList(),
     val pulsaTransactions: List<PulsaTransactionEntity> = emptyList(),
     val debts: List<DebtEntity> = emptyList(),
+    val debtPayments: List<DebtPaymentEntity> = emptyList(),
     val investments: List<InvestmentEntity> = emptyList(),
     val balances: BalanceSummary = BalanceSummary()
 )

@@ -119,7 +119,10 @@ data class PulsaTransactionEntity(
     val transactionDate: Long,       // Column: Tanggal (epoch millis)
     val rawDateText: String = "",    // Preserved raw date string from Excel
     val status: String,              // Column: Status (Sukses, Pending, Gagal)
-    val costPrice: Long? = null,     // Optional modal for margin calculation
+    val costPrice: Long? = null,     // Modal (populated from Excel 'Harga')
+    val isPricePending: Boolean = false,
+    val isRefunded: Boolean = false,
+    val refundTransactionId: Long? = null,
     val accountId: Long? = null,
     val importBatchId: String? = null,
     val source: PulsaSource = PulsaSource.MANUAL,
@@ -174,4 +177,27 @@ data class InvestmentEntity(
     val accountId: Long? = null,
     val note: String = "",
     val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "debt_payments",
+    foreignKeys = [
+        ForeignKey(
+            entity = DebtEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["debtId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("debtId"), Index("createdAt")]
+)
+data class DebtPaymentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val debtId: Long,
+    val entryType: String = "PAYMENT", // PAYMENT or TOP_UP
+    val amount: Long,
+    val accountId: Long? = null,
+    val linkedTransactionId: Long? = null,
+    val note: String = "",
+    val createdAt: Long = System.currentTimeMillis()
 )
