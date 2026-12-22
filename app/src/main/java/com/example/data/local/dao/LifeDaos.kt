@@ -75,6 +75,9 @@ interface ScheduleDao {
     @Query("SELECT * FROM schedules ORDER BY startTime ASC")
     suspend fun getAllOnce(): List<ScheduleEntity>
 
+    @Query("SELECT * FROM schedules WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): ScheduleEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(schedule: ScheduleEntity): Long
 

@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.model.ThemeMode
 import com.example.core.model.TransactionType
 import com.example.core.util.formatDateTime
+import com.example.core.util.formatRupiah
 import com.example.core.util.greetingByHour
 import com.example.core.util.isoDateToDisplay
 import com.example.core.util.moodEmojiAndLabel
@@ -535,6 +536,19 @@ fun CompactTransactionRow(
                 if (tx.type == TransactionType.TRANSFER) {
                     Spacer(Modifier.height(4.dp))
                     TransferBadge(transferLabel = tx.transferLabel)
+                    if (tx.adminFeeAmount > 0L) {
+                        val received = (tx.amount - tx.adminFeeAmount).coerceAtLeast(0L)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (isPrivacyEnabled) {
+                                "Admin: •••• • Masuk: ••••"
+                            } else {
+                                "Admin: ${formatRupiah(tx.adminFeeAmount)} • Masuk: ${formatRupiah(received)}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
             Spacer(Modifier.width(8.dp))

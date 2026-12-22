@@ -332,9 +332,13 @@ private fun LifeLedgerRootScaffold(
                             onDismissPulsaReview = { vm.dismissPulsaPriceReview() },
                             onSavePulsaPrices = { updates -> vm.applyPulsaSellPrices(updates) },
                             onChangePulsaStatus = { id, status, accId -> vm.changePulsaStatus(id, status, accId) },
+                            onUpdatePulsaDetail = { updated, refundAccId -> vm.updatePulsaDetail(updated, refundAccId) },
                             onEditTransaction = { tx -> editingTransaction = tx },
                             onDeleteTransaction = { vm.deleteTransaction(it) },
                             onDeletePulsa = { vm.deletePulsa(it) },
+                            onUpdateDebtDetail = { debt, person, principal, createdAt, dueDate, note, phone ->
+                                vm.updateDebtDetail(debt, person, principal, createdAt, dueDate, note, phone)
+                            },
                             onRecordDebtPayment = { debt, amount, accId, note -> vm.recordDebtPayment(debt, amount, accId, note) },
                             onAddDebtPrincipal = { debt, extra, note -> vm.addDebtPrincipal(debt, extra, note) },
                             onDeleteDebt = { vm.deleteDebt(it) },
@@ -356,6 +360,10 @@ private fun LifeLedgerRootScaffold(
                             onToggleSchedule = { id, done -> vm.toggleScheduleCompleted(id, done) },
                             onDeleteSchedule = { vm.deleteSchedule(it) },
                             onToggleHabitForDate = { id, date -> vm.toggleHabitForDate(id, date) },
+                            onIncrementHabitProgress = { id, date -> vm.incrementHabitProgress(id, date) },
+                            onUpdateHabitTarget = { id, name, desc, period, count ->
+                                vm.updateHabitTarget(id, name, desc, period, count)
+                            },
                             onToggleFreezeForDate = { id, date -> vm.toggleFreezeForDate(id, date) },
                             onAddFreezeToken = { id -> vm.addFreezeToken(id) },
                             onSaveHabitAlarm = { habit, timeHm, enabled, daysCsv, sound, vibrate ->

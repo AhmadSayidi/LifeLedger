@@ -67,3 +67,9 @@ enum class ThemeMode(val label: String) {
     LIGHT("Mode Terang"),
     DARK("Mode Gelap")
 }
+
+enum class HabitTargetPeriod(val label: String, val unitLabel: String) {
+    DAILY("Harian", "hari"),
+    WEEKLY("Mingguan", "minggu"),
+    MONTHLY("Bulanan", "bulan")
+}

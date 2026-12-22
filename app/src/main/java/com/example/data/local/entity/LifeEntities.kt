@@ -60,6 +60,8 @@ data class HabitEntity(
     val iconName: String = "calm",
     val colorHex: String = "#3D6B57",
     val targetPerWeek: Int = 7,
+    val targetPeriod: String = "DAILY", // DAILY, WEEKLY, MONTHLY
+    val targetCount: Int = 1,
     val reminderTime: String? = null, // HH:mm
     val alarmEnabled: Boolean = false,
     val alarmRepeatDays: String = "1,2,3,4,5,6,7", // 1=Sen .. 7=Min
@@ -94,6 +96,7 @@ data class HabitLogEntity(
     val logDate: String, // YYYY-MM-DD
     val completed: Boolean = true,
     val isFrozen: Boolean = false,
+    val progressCount: Int = 0,
     val completedAt: Long = System.currentTimeMillis()
 )
 

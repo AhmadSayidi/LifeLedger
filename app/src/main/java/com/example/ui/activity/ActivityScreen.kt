@@ -37,20 +37,26 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.AlarmOff
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.model.HabitTargetPeriod
 import com.example.core.util.IconColorCatalog
 import com.example.core.util.formatDateTime
 import com.example.core.util.formatTimeOnly
@@ -58,6 +64,7 @@ import com.example.core.util.moodEmojiAndLabel
 import com.example.core.util.shiftIsoDate
 import com.example.core.util.todayIsoDate
 import com.example.data.local.entity.HabitEntity
+import com.example.data.local.entity.HabitLogEntity
 import com.example.notification.HabitAlarmScheduler
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.IconCircleBadge
@@ -66,6 +73,7 @@ import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.state.MainUiState
 import com.example.ui.theme.LocalSemanticColors
+import java.util.Calendar
 
 @Composable
 fun ActivityScreen(
@@ -78,6 +86,8 @@ fun ActivityScreen(
     onToggleSchedule: (Long, Boolean) -> Unit,
     onDeleteSchedule: (Long) -> Unit,
     onToggleHabitForDate: (Long, String) -> Unit,
+    onIncrementHabitProgress: (Long, String) -> Unit,
+    onUpdateHabitTarget: (Long, String, String, String, Int) -> Unit,
     onToggleFreezeForDate: (Long, String) -> Unit,
     onAddFreezeToken: (Long) -> Unit,
     onSaveHabitAlarm: (HabitEntity, String, Boolean, String, Boolean, Boolean) -> Unit,
@@ -138,6 +148,8 @@ fun ActivityScreen(
                     state = state,
                     completedTodayIds = completedTodayHabitIds,
                     onToggleHabitForDate = onToggleHabitForDate,
+                    onIncrementHabitProgress = onIncrementHabitProgress,
+                    onUpdateHabitTarget = onUpdateHabitTarget,
                     onToggleFreezeForDate = onToggleFreezeForDate,
                     onAddFreezeToken = onAddFreezeToken,
                     onSaveHabitAlarm = onSaveHabitAlarm,
@@ -411,6 +423,8 @@ private fun HabitTabContent(
     state: MainUiState,
     completedTodayIds: Set<Long>,
     onToggleHabitForDate: (Long, String) -> Unit,
+    onIncrementHabitProgress: (Long, String) -> Unit,
+    onUpdateHabitTarget: (Long, String, String, String, Int) -> Unit,
     onToggleFreezeForDate: (Long, String) -> Unit,
     onAddFreezeToken: (Long) -> Unit,
     onSaveHabitAlarm: (HabitEntity, String, Boolean, String, Boolean, Boolean) -> Unit,
@@ -418,9 +432,17 @@ private fun HabitTabContent(
 ) {
     val semantic = LocalSemanticColors.current
     var editingAlarmHabit by remember { mutableStateOf<HabitEntity?>(null) }
+    var editingTargetHabit by remember { mutableStateOf<HabitEntity?>(null) }
     val today = todayIsoDate()
     val yesterday = shiftIsoDate(today, -1)
     val last7Dates = (6 downTo 0).map { shiftIsoDate(today, -it) }
+    val currentMonthPrefix = today.take(7)
+    val currentWeekDates = remember(today) {
+        val cal = Calendar.getInstance()
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val offsetFromMonday = if (dow == Calendar.SUNDAY) 6 else dow - Calendar.MONDAY
+        (0..6).map { shiftIsoDate(today, it - offsetFromMonday) }.toSet()
+    }
     val totalStreak = state.life.habits.sumOf { it.currentStreak }
     val totalFreezes = state.life.habits.sumOf { it.freezeCount }
 
@@ -499,6 +521,17 @@ private fun HabitTabContent(
                 val yesterdayFrozen = yesterdayLog?.isFrozen == true && !yesterdayLog.completed
                 val accent = IconColorCatalog.resolveColor(habit.colorHex)
 
+                val period = HabitTargetPeriod.entries.firstOrNull { it.name == habit.targetPeriod }
+                    ?: HabitTargetPeriod.DAILY
+                val targetCount = habit.targetCount.coerceAtLeast(1)
+                val habitLogs = state.life.habitLogs.filter { it.habitId == habit.id }
+                val currentProgress = when (period) {
+                    HabitTargetPeriod.DAILY -> habitLogs.firstOrNull { it.logDate == today }?.let(::effectiveHabitProgress) ?: 0
+                    HabitTargetPeriod.WEEKLY -> habitLogs.filter { it.logDate in currentWeekDates }.sumOf(::effectiveHabitProgress)
+                    HabitTargetPeriod.MONTHLY -> habitLogs.filter { it.logDate.startsWith(currentMonthPrefix) }.sumOf(::effectiveHabitProgress)
+                }
+                val targetReached = currentProgress >= targetCount
+
                 LedgerCard(contentPadding = PaddingValues(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconCircleBadge(
@@ -518,6 +551,28 @@ private fun HabitTabContent(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                StatusPill(
+                                    text = "${period.label} • $currentProgress / $targetCount",
+                                    textColor = if (targetReached) semantic.income else MaterialTheme.colorScheme.primary,
+                                    containerColor = if (targetReached) semantic.incomeContainer else MaterialTheme.colorScheme.primaryContainer
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { onIncrementHabitProgress(habit.id, today) },
+                            modifier = Modifier.testTag("habit_inc_${habit.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = "Tambah progres kebiasaan",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                         IconButton(
                             onClick = { onToggleHabitForDate(habit.id, today) },
@@ -527,12 +582,22 @@ private fun HabitTabContent(
                                 imageVector = if (doneToday) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
                                 contentDescription = if (doneToday) "Batalkan selesai hari ini" else "Tandai selesai hari ini",
                                 tint = if (doneToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(28.dp)
                             )
                         }
-                        IconButton(onClick = { onDeleteHabit(habit.id) }) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus kebiasaan", modifier = Modifier.size(18.dp))
-                        }
+                    }
+
+                    if (targetCount > 1 || period != HabitTargetPeriod.DAILY) {
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { (currentProgress.toFloat() / targetCount.toFloat()).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            color = if (targetReached) semantic.income else MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        )
                     }
 
                     Spacer(Modifier.height(10.dp))
@@ -585,6 +650,17 @@ private fun HabitTabContent(
                                         color = semantic.transfer
                                     )
                                 }
+                            }
+                        }
+                        Row {
+                            IconButton(
+                                onClick = { editingTargetHabit = habit },
+                                modifier = Modifier.testTag("habit_edit_${habit.id}")
+                            ) {
+                                Icon(Icons.Outlined.Edit, contentDescription = "Edit kebiasaan", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { onDeleteHabit(habit.id) }) {
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus kebiasaan", modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -692,4 +768,21 @@ private fun HabitTabContent(
             onDismiss = { editingAlarmHabit = null }
         )
     }
+
+    editingTargetHabit?.let { habit ->
+        HabitEditDialog(
+            habit = habit,
+            onSave = { name, desc, period, count ->
+                onUpdateHabitTarget(habit.id, name, desc, period, count)
+                editingTargetHabit = null
+            },
+            onDismiss = { editingTargetHabit = null }
+        )
+    }
+}
+
+private fun effectiveHabitProgress(log: HabitLogEntity): Int = when {
+    log.progressCount > 0 -> log.progressCount
+    log.completed -> 1
+    else -> 0
 }

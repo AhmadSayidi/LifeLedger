@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -14,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.AutoGraph
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -21,6 +27,7 @@ import androidx.compose.material.icons.outlined.Handshake
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Mood
 import androidx.compose.material.icons.outlined.NorthEast
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.SouthWest
@@ -38,12 +45,16 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,22 +62,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.core.model.AccountType
 import com.example.core.model.AssetType
 import com.example.core.model.CategoryKind
 import com.example.core.model.DebtDirection
+import com.example.core.model.HabitTargetPeriod
 import com.example.core.model.SchedulePriority
 import com.example.core.model.TransactionType
 import com.example.core.model.TransferLabel
 import com.example.core.util.MoneyExpressionEvaluator
 import com.example.core.util.formatDateOnly
+import com.example.core.util.formatRupiah
+import com.example.core.util.formatTimeOnly
 import com.example.core.util.moodEmojiAndLabel
+import com.example.core.util.sanitizeIndonesianPhone
 import com.example.data.local.entity.TransactionEntity
 import com.example.ui.state.LifeLedgerViewModel
 import com.example.ui.state.MainUiState
+import java.util.Calendar
+import java.util.TimeZone
+import kotlin.math.roundToLong
 
 enum class QuickAddMode(val label: String) {
     MENU("Pilih Aksi"),
@@ -213,6 +234,23 @@ private fun TransactionForm(
         mutableLongStateOf(editing?.toAccountId ?: accounts.getOrNull(1)?.id ?: accounts.firstOrNull()?.id ?: 0L)
     }
 
+    var adminFeeType by remember(editing?.id) {
+        mutableStateOf(editing?.adminFeeType ?: "FIXED")
+    }
+    var adminFeeInput by remember(editing?.id) {
+        mutableStateOf(
+            when {
+                editing == null -> ""
+                editing.adminFeeType == "PERCENT" && editing.adminFeeRate > 0.0 -> {
+                    val r = editing.adminFeeRate
+                    if (r % 1.0 == 0.0) r.toInt().toString() else r.toString()
+                }
+                editing.adminFeeAmount > 0L -> editing.adminFeeAmount.toString()
+                else -> ""
+            }
+        )
+    }
+
     val filteredCats = state.finance.categories.filter {
         when (type) {
             TransactionType.PEMASUKAN -> it.kind == CategoryKind.PEMASUKAN
@@ -355,6 +393,89 @@ private fun TransactionForm(
     )
 
     val amount = MoneyExpressionEvaluator.evaluate(expression) ?: 0L
+    val parsedRate = if (adminFeeType == "PERCENT") {
+        adminFeeInput.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    } else 0.0
+    val computedAdminFee = if (type == TransactionType.TRANSFER && amount > 0L) {
+        if (adminFeeType == "PERCENT") {
+            (amount * (parsedRate / 100.0)).roundToLong().coerceIn(0L, amount)
+        } else {
+            (adminFeeInput.filter(Char::isDigit).toLongOrNull() ?: 0L).coerceIn(0L, amount)
+        }
+    } else 0L
+    val netReceived = (amount - computedAdminFee).coerceAtLeast(0L)
+
+    if (type == TransactionType.TRANSFER) {
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Biaya Admin / ADM (opsional)",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = adminFeeType == "FIXED",
+                        onClick = {
+                            if (adminFeeType != "FIXED") {
+                                adminFeeType = "FIXED"
+                                adminFeeInput = if (computedAdminFee > 0L) computedAdminFee.toString() else ""
+                            }
+                        },
+                        label = { Text("Nominal (Rp)") },
+                        modifier = Modifier.testTag("tx_fee_type_fixed")
+                    )
+                    FilterChip(
+                        selected = adminFeeType == "PERCENT",
+                        onClick = {
+                            if (adminFeeType != "PERCENT") {
+                                adminFeeType = "PERCENT"
+                                adminFeeInput = ""
+                            }
+                        },
+                        label = { Text("Persentase (%)") },
+                        modifier = Modifier.testTag("tx_fee_type_percent")
+                    )
+                }
+                OutlinedTextField(
+                    value = adminFeeInput,
+                    onValueChange = { raw ->
+                        adminFeeInput = if (adminFeeType == "PERCENT") {
+                            raw.filter { it.isDigit() || it == '.' || it == ',' }
+                        } else {
+                            raw.filter(Char::isDigit)
+                        }
+                    },
+                    label = {
+                        Text(if (adminFeeType == "PERCENT") "Persentase Admin (%)" else "Nominal Admin (Rp)")
+                    },
+                    placeholder = {
+                        Text(if (adminFeeType == "PERCENT") "mis. 0.7" else "mis. 70")
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (adminFeeType == "PERCENT") KeyboardType.Decimal else KeyboardType.Number
+                    ),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("tx_admin_fee_input")
+                )
+                if (amount > 0L) {
+                    Text(
+                        text = "Keluar: ${formatRupiah(amount)} | Admin: ${formatRupiah(computedAdminFee)} | Masuk: ${formatRupiah(netReceived)}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("tx_admin_fee_preview")
+                    )
+                }
+            }
+        }
+    }
+
     val validTransfer = type != TransactionType.TRANSFER || (toAccountId != 0L && toAccountId != accountId)
 
     Button(
@@ -369,7 +490,10 @@ private fun TransactionForm(
                 categoryId = if (type == TransactionType.TRANSFER) null else categoryId,
                 title = title,
                 note = note,
-                occurredAt = occurredAt
+                occurredAt = occurredAt,
+                adminFeeAmount = computedAdminFee,
+                adminFeeType = adminFeeType,
+                adminFeeRate = parsedRate
             )
             onDone()
         },
@@ -487,9 +611,11 @@ private fun PulsaForm(state: MainUiState, vm: LifeLedgerViewModel, onDone: () ->
 private fun DebtForm(state: MainUiState, vm: LifeLedgerViewModel, onDone: () -> Unit) {
     var direction by remember { mutableStateOf(DebtDirection.PIUTANG) }
     var person by remember { mutableStateOf("") }
+    var phoneRaw by remember { mutableStateOf("") }
     var amountExpr by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     val accId = state.finance.accounts.firstOrNull()?.id
+    val sanitizedPhone = remember(phoneRaw) { sanitizeIndonesianPhone(phoneRaw) }
 
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DebtDirection.entries.forEach { d ->
@@ -497,12 +623,33 @@ private fun DebtForm(state: MainUiState, vm: LifeLedgerViewModel, onDone: () -> 
         }
     }
     OutlinedTextField(value = person, onValueChange = { person = it }, label = { Text("Nama orang / pihak") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    if (direction == DebtDirection.PIUTANG) {
+        OutlinedTextField(
+            value = phoneRaw,
+            onValueChange = { phoneRaw = it },
+            label = { Text("Nomor HP / WhatsApp (opsional)") },
+            placeholder = { Text("mis. +62 895-1343-1107") },
+            supportingText = if (phoneRaw.isNotBlank() && sanitizedPhone.isNotBlank()) {
+                { Text("Format tersimpan: $sanitizedPhone") }
+            } else null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("debt_phone_input")
+        )
+    }
     CalculatorAmountField(expression = amountExpr, onExpressionChange = { amountExpr = it }, label = "Jumlah (Rp)", initiallyExpanded = false)
     OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Catatan") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     val amount = MoneyExpressionEvaluator.evaluate(amountExpr) ?: 0L
     Button(
         onClick = {
-            vm.saveDebt(direction, person, amount, note, accId)
+            vm.saveDebt(
+                direction = direction,
+                personName = person,
+                principalAmount = amount,
+                note = note,
+                accountId = accId,
+                phoneNumber = if (direction == DebtDirection.PIUTANG) sanitizedPhone else ""
+            )
             onDone()
         },
         enabled = person.isNotBlank() && amount > 0L,
@@ -584,22 +731,107 @@ private fun ActivityForm(vm: LifeLedgerViewModel, onDone: () -> Unit) {
     ) { Text("Simpan Aktivitas") }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun ScheduleForm(vm: LifeLedgerViewModel, onDone: () -> Unit) {
+    val context = LocalContext.current
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var priority by remember { mutableStateOf(SchedulePriority.SEDANG) }
-    var hoursAhead by remember { mutableStateOf(3) }
+    var selectedPresetHours by remember { mutableStateOf<Int?>(3) }
+    var targetMillis by remember { mutableLongStateOf(System.currentTimeMillis() + 3 * 3_600_000L) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+    var reminderEnabled by remember { mutableStateOf(true) }
+    var reminderMinutesBefore by remember { mutableIntStateOf(30) }
 
-    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Judul jadwal") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    val notificationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* graceful: scheduler still attempts or user can enable in system settings */ }
+
+    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Judul jadwal") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("schedule_title_input"))
     OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Detail / deskripsi") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    Text("Waktu (cepat)", style = MaterialTheme.typography.labelMedium)
+
+    Text("Waktu Cepat", style = MaterialTheme.typography.labelMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(1 to "+1 jam", 3 to "+3 jam", 24 to "Besok", 72 to "3 hari").forEach { (h, lbl) ->
-            FilterChip(selected = hoursAhead == h, onClick = { hoursAhead = h }, label = { Text(lbl) })
+            FilterChip(
+                selected = selectedPresetHours == h,
+                onClick = {
+                    selectedPresetHours = h
+                    targetMillis = System.currentTimeMillis() + h * 3_600_000L
+                },
+                label = { Text(lbl) }
+            )
         }
     }
+
+    Text("Tanggal & Jam Spesifik", style = MaterialTheme.typography.labelMedium)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { showDatePicker = true },
+            modifier = Modifier.weight(1f).testTag("schedule_date_picker_btn")
+        ) {
+            Icon(Icons.Outlined.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(formatDateOnly(targetMillis), maxLines = 1)
+        }
+        OutlinedButton(
+            onClick = { showTimePicker = true },
+            modifier = Modifier.weight(1f).testTag("schedule_time_picker_btn")
+        ) {
+            Icon(Icons.Outlined.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(formatTimeOnly(targetMillis), maxLines = 1)
+        }
+    }
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text("Aktifkan Pengingat", style = MaterialTheme.typography.labelLarge)
+                }
+                Switch(
+                    checked = reminderEnabled,
+                    onCheckedChange = { checked ->
+                        reminderEnabled = checked
+                        if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                            if (!granted) notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    },
+                    modifier = Modifier.testTag("schedule_reminder_switch")
+                )
+            }
+            if (reminderEnabled) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(
+                        0 to "Tepat Waktu",
+                        10 to "10 menit sblm",
+                        30 to "30 menit sblm",
+                        60 to "1 jam sblm"
+                    ).forEach { (mins, label) ->
+                        FilterChip(
+                            selected = reminderMinutesBefore == mins,
+                            onClick = { reminderMinutesBefore = mins },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     Text("Prioritas", style = MaterialTheme.typography.labelMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         SchedulePriority.entries.forEach { p ->
@@ -607,24 +839,137 @@ private fun ScheduleForm(vm: LifeLedgerViewModel, onDone: () -> Unit) {
         }
     }
     Button(
-        onClick = { vm.addSchedule(title, description, System.currentTimeMillis() + hoursAhead * 3_600_000L, priority); onDone() },
+        onClick = {
+            vm.addSchedule(
+                title = title,
+                description = description,
+                startTimeMillis = targetMillis,
+                priority = priority,
+                reminderMinutesBefore = if (reminderEnabled) reminderMinutesBefore else null
+            )
+            onDone()
+        },
         enabled = title.isNotBlank(),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().testTag("schedule_save_btn")
     ) { Text("Simpan Jadwal") }
+
+    if (showDatePicker) {
+        val initialUtcMillis = remember(targetMillis) {
+            val localCal = Calendar.getInstance().apply { timeInMillis = targetMillis }
+            Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                clear()
+                set(localCal.get(Calendar.YEAR), localCal.get(Calendar.MONTH), localCal.get(Calendar.DAY_OF_MONTH))
+            }.timeInMillis
+        }
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialUtcMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    datePickerState.selectedDateMillis?.let { utcMillis ->
+                        val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMillis }
+                        val localCal = Calendar.getInstance().apply {
+                            timeInMillis = targetMillis
+                            set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
+                            set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
+                            set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
+                        }
+                        targetMillis = localCal.timeInMillis
+                        selectedPresetHours = null
+                    }
+                    showDatePicker = false
+                }) { Text("Pilih") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Batal") }
+            }
+        ) { DatePicker(state = datePickerState) }
+    }
+
+    if (showTimePicker) {
+        val initCal = remember(targetMillis) { Calendar.getInstance().apply { timeInMillis = targetMillis } }
+        val timeState = rememberTimePickerState(
+            initialHour = initCal.get(Calendar.HOUR_OF_DAY),
+            initialMinute = initCal.get(Calendar.MINUTE),
+            is24Hour = true
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            title = { Text("Pilih Jam Jadwal") },
+            text = { TimePicker(state = timeState) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val localCal = Calendar.getInstance().apply {
+                        timeInMillis = targetMillis
+                        set(Calendar.HOUR_OF_DAY, timeState.hour)
+                        set(Calendar.MINUTE, timeState.minute)
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }
+                    targetMillis = localCal.timeInMillis
+                    selectedPresetHours = null
+                    showTimePicker = false
+                }) { Text("Pilih") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) { Text("Batal") }
+            }
+        )
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HabitForm(vm: LifeLedgerViewModel, onDone: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var desc by remember { mutableStateOf("") }
-    var target by remember { mutableStateOf("7") }
+    var period by remember { mutableStateOf(HabitTargetPeriod.DAILY) }
+    var targetCountText by remember { mutableStateOf("1") }
+    val targetCount = (targetCountText.toIntOrNull() ?: 1).coerceAtLeast(1)
 
-    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama kebiasaan") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama kebiasaan") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("habit_name_input"))
     OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Deskripsi singkat") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    OutlinedTextField(value = target, onValueChange = { target = it.filter(Char::isDigit) }, label = { Text("Target hari per minggu (1-7)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+
+    Text("Periode Target", style = MaterialTheme.typography.labelMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        HabitTargetPeriod.entries.forEach { p ->
+            FilterChip(
+                selected = period == p,
+                onClick = {
+                    period = p
+                    if (p == HabitTargetPeriod.WEEKLY && targetCountText == "1") targetCountText = "3"
+                    if (p == HabitTargetPeriod.MONTHLY && targetCountText == "1") targetCountText = "2"
+                },
+                label = { Text(p.label) },
+                modifier = Modifier.testTag("habit_period_${p.name.lowercase()}")
+            )
+        }
+    }
+
+    OutlinedTextField(
+        value = targetCountText,
+        onValueChange = { targetCountText = it.filter(Char::isDigit) },
+        label = { Text("Target Frekuensi (kali per ${period.unitLabel})") },
+        placeholder = { Text("mis. 8") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().testTag("habit_target_count_input")
+    )
+
     Button(
-        onClick = { vm.addHabit(name, desc, "calm", "#3D6B57", target.toIntOrNull() ?: 7); onDone() },
-        enabled = name.isNotBlank(),
-        modifier = Modifier.fillMaxWidth()
+        onClick = {
+            vm.addHabit(
+                name = name,
+                description = desc,
+                iconName = "calm",
+                colorHex = "#3D6B57",
+                targetPerWeek = if (period == HabitTargetPeriod.WEEKLY) targetCount.coerceIn(1, 7) else 7,
+                targetPeriod = period.name,
+                targetCount = targetCount
+            )
+            onDone()
+        },
+        enabled = name.isNotBlank() && targetCount >= 1,
+        modifier = Modifier.fillMaxWidth().testTag("habit_save_btn")
     ) { Text("Simpan Kebiasaan") }
 }

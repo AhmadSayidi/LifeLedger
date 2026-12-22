@@ -82,7 +82,10 @@ data class TransactionEntity(
     val title: String,
     val note: String = "",
     val occurredAt: Long = System.currentTimeMillis(),
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val adminFeeAmount: Long = 0L,
+    val adminFeeType: String = "FIXED", // "FIXED" or "PERCENT"
+    val adminFeeRate: Double = 0.0
 )
 
 /**
@@ -151,6 +154,7 @@ data class DebtEntity(
     val status: DebtStatus = DebtStatus.BELUM_LUNAS,
     val accountId: Long? = null,
     val note: String = "",
+    val phoneNumber: String = "", // Used for PIUTANG (sanitized Indonesian format)
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.example.core.model.DebtDirection
 import com.example.core.model.DebtStatus
 import com.example.core.model.TransactionType
+import com.example.core.util.sanitizeIndonesianPhone
 import com.example.core.util.todayIsoDate
 import com.example.data.local.db.AppDatabase
 import com.example.data.local.entity.AccountEntity
@@ -135,6 +136,73 @@ class LifeLedgerRepository(private val db: AppDatabase) {
         }
     }
 
+    /**
+     * Full edit of a Pulsa transaction. Keeps linked refund transaction in transactions table
+     * accurate if status is/was Gagal or if modal/price changed while Gagal.
+     */
+    suspend fun updatePulsaDetail(
+        updated: PulsaTransactionEntity,
+        refundAccountId: Long? = updated.accountId
+    ): String = db.withTransaction {
+        val current = db.pulsaTransactionDao().getById(updated.id)
+            ?: return@withTransaction "Transaksi pulsa tidak ditemukan."
+
+        val wasFailed = current.status.equals("Gagal", ignoreCase = true)
+        val isNowFailed = updated.status.equals("Gagal", ignoreCase = true)
+        val modalAmount = updated.costPrice ?: updated.price
+        val targetAcc = refundAccountId ?: updated.accountId ?: current.accountId
+
+        var isRefunded = current.isRefunded
+        var refundTxId = current.refundTransactionId
+
+        if (isNowFailed) {
+            if (refundTxId != null) {
+                val existingTx = db.transactionDao().getById(refundTxId)
+                if (existingTx != null) {
+                    db.transactionDao().update(
+                        existingTx.copy(
+                            amount = modalAmount.coerceAtLeast(0L),
+                            accountId = targetAcc ?: existingTx.accountId,
+                            title = "Refund Modal Pulsa (${updated.product})",
+                            note = "Auto-refund transaksi Gagal ID: ${updated.externalId}"
+                        )
+                    )
+                    isRefunded = true
+                } else {
+                    refundTxId = null
+                    isRefunded = false
+                }
+            }
+            if (!isRefunded && targetAcc != null && modalAmount > 0L) {
+                refundTxId = db.transactionDao().insert(
+                    TransactionEntity(
+                        type = TransactionType.PEMASUKAN,
+                        amount = modalAmount,
+                        accountId = targetAcc,
+                        title = "Refund Modal Pulsa (${updated.product})",
+                        note = "Auto-refund transaksi Gagal ID: ${updated.externalId}",
+                        occurredAt = System.currentTimeMillis()
+                    )
+                )
+                isRefunded = true
+            }
+        } else if (wasFailed && refundTxId != null) {
+            db.transactionDao().deleteById(refundTxId)
+            refundTxId = null
+            isRefunded = false
+        }
+
+        db.pulsaTransactionDao().update(
+            updated.copy(
+                accountId = targetAcc,
+                isPricePending = false,
+                isRefunded = isRefunded,
+                refundTransactionId = refundTxId
+            )
+        )
+        "Transaksi pulsa diperbarui."
+    }
+
     suspend fun deletePulsaTransaction(id: Long) = db.withTransaction {
         val existing = db.pulsaTransactionDao().getById(id)
         if (existing?.refundTransactionId != null) {
@@ -235,6 +303,42 @@ class LifeLedgerRepository(private val db: AppDatabase) {
         )
     }
 
+    suspend fun updateDebtDetail(
+        debt: DebtEntity,
+        personName: String,
+        principalAmount: Long,
+        createdAt: Long,
+        dueDate: Long?,
+        note: String,
+        phoneNumber: String
+    ) = db.withTransaction {
+        val cleanPrincipal = principalAmount.coerceAtLeast(1L)
+        val cleanPaid = debt.paidAmount.coerceAtMost(cleanPrincipal)
+        val newStatus = when {
+            cleanPaid >= cleanPrincipal -> DebtStatus.LUNAS
+            cleanPaid > 0L -> DebtStatus.SEBAGIAN
+            else -> DebtStatus.BELUM_LUNAS
+        }
+        val cleanPhone = if (debt.direction == DebtDirection.PIUTANG) {
+            sanitizeIndonesianPhone(phoneNumber)
+        } else {
+            ""
+        }
+        db.debtDao().update(
+            debt.copy(
+                personName = personName.trim(),
+                principalAmount = cleanPrincipal,
+                paidAmount = cleanPaid,
+                status = newStatus,
+                createdAt = createdAt,
+                dueDate = dueDate,
+                note = note.trim(),
+                phoneNumber = cleanPhone,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
     suspend fun deleteDebt(id: Long) = db.debtDao().deleteById(id)
 
     // --- Investasi ---
@@ -291,6 +395,7 @@ class LifeLedgerRepository(private val db: AppDatabase) {
             schedule.id
         }
     suspend fun toggleScheduleCompleted(id: Long, completed: Boolean) = db.scheduleDao().setCompleted(id, completed)
+    suspend fun getScheduleById(id: Long): ScheduleEntity? = db.scheduleDao().getById(id)
     suspend fun deleteSchedule(id: Long) = db.scheduleDao().deleteById(id)
 
     // --- Habits & Streaks ---
@@ -331,20 +436,98 @@ class LifeLedgerRepository(private val db: AppDatabase) {
         db.habitDao().updateStreaks(habitId, streak.currentStreak, streak.bestStreak)
     }
 
+    suspend fun updateHabitTarget(
+        habitId: Long,
+        name: String,
+        description: String,
+        targetPeriod: String,
+        targetCount: Int
+    ): HabitEntity? = db.withTransaction {
+        val existing = db.habitDao().getHabitById(habitId) ?: return@withTransaction null
+        val safeCount = targetCount.coerceAtLeast(1)
+        val safePeriod = targetPeriod.uppercase().takeIf { it in setOf("DAILY", "WEEKLY", "MONTHLY") } ?: "DAILY"
+        val updated = existing.copy(
+            name = name.trim(),
+            description = description.trim(),
+            targetPeriod = safePeriod,
+            targetCount = safeCount,
+            targetPerWeek = if (safePeriod == "WEEKLY") safeCount.coerceIn(1, 7) else existing.targetPerWeek
+        )
+        db.habitDao().updateHabit(updated)
+        updated
+    }
+
+    suspend fun incrementHabitProgress(habitId: Long, isoDate: String = todayIsoDate()): Pair<Int, Boolean> =
+        db.withTransaction {
+            val habit = db.habitDao().getHabitById(habitId) ?: return@withTransaction (0 to false)
+            val existing = db.habitDao().getLogForDate(habitId, isoDate)
+            val dailyGoal = if (habit.targetPeriod == "DAILY") habit.targetCount.coerceAtLeast(1) else 1
+
+            val currentProgress = when {
+                existing == null -> 0
+                existing.progressCount > 0 -> existing.progressCount
+                existing.completed -> 1
+                else -> 0
+            }
+            val nextProgress = currentProgress + 1
+            val reachedCompleted = if (habit.targetPeriod == "DAILY") {
+                nextProgress >= dailyGoal
+            } else {
+                true
+            }
+
+            if (existing != null && existing.isFrozen && !existing.completed) {
+                db.habitDao().updateFreezeTokens(
+                    habitId = habitId,
+                    freezeCount = (habit.freezeCount + 1).coerceAtMost(5),
+                    freezeUsedCount = (habit.freezeUsedCount - 1).coerceAtLeast(0)
+                )
+            }
+
+            db.habitDao().insertLog(
+                HabitLogEntity(
+                    id = existing?.id ?: 0L,
+                    habitId = habitId,
+                    logDate = isoDate,
+                    completed = reachedCompleted,
+                    isFrozen = false,
+                    progressCount = nextProgress,
+                    completedAt = System.currentTimeMillis()
+                )
+            )
+            recalculateHabitStreakLocked(habitId)
+            nextProgress to reachedCompleted
+        }
+
     suspend fun toggleHabitForDate(habitId: Long, isoDate: String = todayIsoDate()) {
         db.withTransaction {
             val habit = db.habitDao().getHabitById(habitId)
             val existing = db.habitDao().getLogForDate(habitId, isoDate)
+            val fullCount = if (habit?.targetPeriod == "DAILY") (habit.targetCount.coerceAtLeast(1)) else 1
             when {
                 existing == null -> {
-                    db.habitDao().insertLog(HabitLogEntity(habitId = habitId, logDate = isoDate, completed = true, isFrozen = false))
+                    db.habitDao().insertLog(
+                        HabitLogEntity(
+                            habitId = habitId,
+                            logDate = isoDate,
+                            completed = true,
+                            isFrozen = false,
+                            progressCount = fullCount
+                        )
+                    )
                 }
                 existing.completed -> {
                     db.habitDao().deleteLog(habitId, isoDate)
                 }
                 existing.isFrozen -> {
                     // Switching from frozen to completed refunds the freeze token
-                    db.habitDao().insertLog(existing.copy(completed = true, isFrozen = false))
+                    db.habitDao().insertLog(
+                        existing.copy(
+                            completed = true,
+                            isFrozen = false,
+                            progressCount = maxOf(existing.progressCount, fullCount)
+                        )
+                    )
                     if (habit != null) {
                         db.habitDao().updateFreezeTokens(
                             habitId = habitId,
@@ -352,6 +535,15 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                             freezeUsedCount = (habit.freezeUsedCount - 1).coerceAtLeast(0)
                         )
                     }
+                }
+                else -> {
+                    db.habitDao().insertLog(
+                        existing.copy(
+                            completed = true,
+                            progressCount = maxOf(existing.progressCount, fullCount),
+                            completedAt = System.currentTimeMillis()
+                        )
+                    )
                 }
             }
             recalculateHabitStreakLocked(habitId)

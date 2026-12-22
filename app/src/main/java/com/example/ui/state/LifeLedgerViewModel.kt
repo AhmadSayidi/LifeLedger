@@ -17,6 +17,7 @@ import com.example.core.model.TransactionType
 import com.example.core.model.TransferLabel
 import com.example.core.util.formatDateTime
 import com.example.core.util.moodEmojiAndLabel
+import com.example.core.util.sanitizeIndonesianPhone
 import com.example.core.util.todayIsoDate
 import com.example.data.backup.BackupSummary
 import com.example.data.import_pulsa.PulsaImportReport
@@ -34,6 +35,7 @@ import com.example.data.local.entity.ScheduleEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.domain.usecase.BalanceCalculator
 import com.example.notification.HabitAlarmScheduler
+import com.example.notification.ScheduleReminderScheduler
 import com.example.security.PinHasher
 import com.example.widget.WidgetUpdater
 import kotlin.math.roundToLong
@@ -206,6 +208,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         container.backupManager.restoreFromUri(uri)
             .onSuccess { summary: BackupSummary ->
                 HabitAlarmScheduler.rescheduleAllActiveAlarms(container.appContext)
+                ScheduleReminderScheduler.rescheduleAllActive(container.appContext)
                 WidgetUpdater.refreshAll(container.appContext)
                 _toastMessage.emit("Restore berhasil: ${summary.totalRecords} data dipulihkan.")
             }
@@ -321,8 +324,12 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         categoryId: Long? = null,
         title: String,
         note: String = "",
-        occurredAt: Long = System.currentTimeMillis()
+        occurredAt: Long = System.currentTimeMillis(),
+        adminFeeAmount: Long = 0L,
+        adminFeeType: String = "FIXED",
+        adminFeeRate: Double = 0.0
     ) = viewModelScope.launch {
+        val effectiveFee = if (type == TransactionType.TRANSFER) adminFeeAmount.coerceIn(0L, amount) else 0L
         repo.saveTransaction(
             TransactionEntity(
                 id = id,
@@ -336,7 +343,10 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                     if (type == TransactionType.TRANSFER) transferLabel.label else type.label
                 },
                 note = note.trim(),
-                occurredAt = occurredAt
+                occurredAt = occurredAt,
+                adminFeeAmount = effectiveFee,
+                adminFeeType = if (type == TransactionType.TRANSFER) adminFeeType else "FIXED",
+                adminFeeRate = if (type == TransactionType.TRANSFER && adminFeeType == "PERCENT") adminFeeRate else 0.0
             )
         )
         WidgetUpdater.refreshAll(container.appContext)
@@ -388,6 +398,12 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         _toastMessage.emit("Transaksi pulsa tersimpan.")
     }
 
+    fun updatePulsaDetail(updated: PulsaTransactionEntity, refundAccountId: Long?) = viewModelScope.launch {
+        val msg = repo.updatePulsaDetail(updated, refundAccountId)
+        WidgetUpdater.refreshAll(container.appContext)
+        _toastMessage.emit(msg)
+    }
+
     fun deletePulsa(id: Long) = viewModelScope.launch {
         repo.deletePulsaTransaction(id)
         WidgetUpdater.refreshAll(container.appContext)
@@ -400,8 +416,10 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         personName: String,
         principalAmount: Long,
         note: String,
-        accountId: Long?
+        accountId: Long?,
+        phoneNumber: String = ""
     ) = viewModelScope.launch {
+        val cleanPhone = if (direction == DebtDirection.PIUTANG) sanitizeIndonesianPhone(phoneNumber) else ""
         repo.saveDebt(
             DebtEntity(
                 direction = direction,
@@ -410,10 +428,24 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                 paidAmount = 0L,
                 status = DebtStatus.BELUM_LUNAS,
                 accountId = accountId,
-                note = note.trim()
+                note = note.trim(),
+                phoneNumber = cleanPhone
             )
         )
         _toastMessage.emit("Catatan ${direction.label.lowercase()} tersimpan.")
+    }
+
+    fun updateDebtDetail(
+        debt: DebtEntity,
+        personName: String,
+        principalAmount: Long,
+        createdAt: Long,
+        dueDate: Long?,
+        note: String,
+        phoneNumber: String
+    ) = viewModelScope.launch {
+        repo.updateDebtDetail(debt, personName, principalAmount, createdAt, dueDate, note, phoneNumber)
+        _toastMessage.emit("Detail ${debt.direction.label.lowercase()} diperbarui.")
     }
 
     fun recordDebtPayment(
@@ -546,40 +578,94 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         title: String,
         description: String,
         startTimeMillis: Long,
-        priority: SchedulePriority
+        priority: SchedulePriority,
+        reminderMinutesBefore: Int? = 30
     ) = viewModelScope.launch {
-        repo.saveSchedule(
-            ScheduleEntity(
-                title = title.trim(),
-                description = description.trim(),
-                startTime = startTimeMillis,
-                priority = priority
-            )
+        val draft = ScheduleEntity(
+            title = title.trim(),
+            description = description.trim(),
+            startTime = startTimeMillis,
+            priority = priority,
+            reminderMinutesBefore = reminderMinutesBefore
         )
-        _toastMessage.emit("Jadwal ditambahkan.")
+        val newId = repo.saveSchedule(draft)
+        val saved = draft.copy(id = newId)
+        val scheduled = if (reminderMinutesBefore != null) {
+            ScheduleReminderScheduler.scheduleReminder(container.appContext, saved)
+        } else {
+            false
+        }
+        _toastMessage.emit(
+            when {
+                reminderMinutesBefore == null -> "Jadwal ditambahkan."
+                scheduled -> "Jadwal & pengingat aktif disetel."
+                else -> "Jadwal ditambahkan (waktu pengingat sudah lewat)."
+            }
+        )
     }
 
     fun toggleScheduleCompleted(id: Long, completed: Boolean) = viewModelScope.launch {
         repo.toggleScheduleCompleted(id, completed)
+        if (completed) {
+            ScheduleReminderScheduler.cancelReminder(container.appContext, id)
+        } else {
+            repo.getScheduleById(id)?.let { sch ->
+                ScheduleReminderScheduler.scheduleReminder(container.appContext, sch)
+            }
+        }
     }
 
     fun deleteSchedule(id: Long) = viewModelScope.launch {
+        ScheduleReminderScheduler.cancelReminder(container.appContext, id)
         repo.deleteSchedule(id)
     }
 
     // --- Habits ---
-    fun addHabit(name: String, description: String, iconName: String, colorHex: String, targetPerWeek: Int) = viewModelScope.launch {
+    fun addHabit(
+        name: String,
+        description: String,
+        iconName: String,
+        colorHex: String,
+        targetPerWeek: Int,
+        targetPeriod: String = "DAILY",
+        targetCount: Int = 1
+    ) = viewModelScope.launch {
+        val safeCount = targetCount.coerceAtLeast(1)
+        val safePeriod = targetPeriod.uppercase().takeIf { it in setOf("DAILY", "WEEKLY", "MONTHLY") } ?: "DAILY"
         repo.saveHabit(
             HabitEntity(
                 name = name.trim(),
                 description = description.trim(),
                 iconName = iconName,
                 colorHex = colorHex,
-                targetPerWeek = targetPerWeek.coerceIn(1, 7)
+                targetPerWeek = if (safePeriod == "WEEKLY") safeCount.coerceIn(1, 7) else targetPerWeek.coerceIn(1, 7),
+                targetPeriod = safePeriod,
+                targetCount = safeCount
             )
         )
         WidgetUpdater.refreshAll(container.appContext)
         _toastMessage.emit("Kebiasaan baru ditambahkan.")
+    }
+
+    fun updateHabitTarget(
+        habitId: Long,
+        name: String,
+        description: String,
+        targetPeriod: String,
+        targetCount: Int
+    ) = viewModelScope.launch {
+        repo.updateHabitTarget(habitId, name, description, targetPeriod, targetCount)
+        WidgetUpdater.refreshAll(container.appContext)
+        _toastMessage.emit("Kebiasaan diperbarui.")
+    }
+
+    fun incrementHabitProgress(habitId: Long, isoDate: String = todayIsoDate()) = viewModelScope.launch {
+        val (progress, reached) = repo.incrementHabitProgress(habitId, isoDate)
+        WidgetUpdater.refreshAll(container.appContext)
+        val habit = uiState.value.life.habits.firstOrNull { it.id == habitId }
+        if (habit != null && habit.targetPeriod == "DAILY" && progress == habit.targetCount.coerceAtLeast(1) && reached) {
+            _toastMessage.emit("Target ${habit.name} tercapai! Streak aman! 🔥")
+        }
     }
 
     fun toggleHabitForDate(habitId: Long, isoDate: String = todayIsoDate()) = viewModelScope.launch {

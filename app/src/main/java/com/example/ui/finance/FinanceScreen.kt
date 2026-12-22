@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Handshake
+import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Search
@@ -126,9 +127,11 @@ fun FinanceScreen(
     onDismissPulsaReview: () -> Unit,
     onSavePulsaPrices: (List<PulsaTransactionEntity>) -> Unit,
     onChangePulsaStatus: (Long, String, Long?) -> Unit,
+    onUpdatePulsaDetail: (PulsaTransactionEntity, Long?) -> Unit,
     onEditTransaction: (TransactionEntity) -> Unit,
     onDeleteTransaction: (Long) -> Unit,
     onDeletePulsa: (Long) -> Unit,
+    onUpdateDebtDetail: (DebtEntity, String, Long, Long, Long?, String, String) -> Unit,
     onRecordDebtPayment: (DebtEntity, Long, Long?, String) -> Unit,
     onAddDebtPrincipal: (DebtEntity, Long, String) -> Unit,
     onDeleteDebt: (Long) -> Unit,
@@ -234,6 +237,7 @@ fun FinanceScreen(
                     },
                     onOpenReview = onOpenPulsaReview,
                     onChangeStatus = onChangePulsaStatus,
+                    onUpdatePulsaDetail = onUpdatePulsaDetail,
                     onDeletePulsa = onDeletePulsa
                 )
                 2 -> InvestmentTabContent(
@@ -250,6 +254,7 @@ fun FinanceScreen(
                     debtPayments = state.finance.debtPayments,
                     accounts = state.finance.accounts,
                     privacy = privacy,
+                    onUpdateDebtDetail = onUpdateDebtDetail,
                     onRecordDebtPayment = onRecordDebtPayment,
                     onAddDebtPrincipal = onAddDebtPrincipal,
                     onDeleteDebt = onDeleteDebt
@@ -632,10 +637,12 @@ private fun PulsaTabContent(
     onPickImportFile: () -> Unit,
     onOpenReview: () -> Unit,
     onChangeStatus: (Long, String, Long?) -> Unit,
+    onUpdatePulsaDetail: (PulsaTransactionEntity, Long?) -> Unit,
     onDeletePulsa: (Long) -> Unit
 ) {
     val semantic = LocalSemanticColors.current
     var editingStatusItem by remember { mutableStateOf<PulsaTransactionEntity?>(null) }
+    var editingDetailItem by remember { mutableStateOf<PulsaTransactionEntity?>(null) }
 
     val finalizedSuccess = items.filter {
         it.status.equals("Sukses", ignoreCase = true) && !it.isPricePending
@@ -736,7 +743,10 @@ private fun PulsaTabContent(
                     isPending -> semantic.business to semantic.businessContainer
                     else -> semantic.expense to semantic.expenseContainer
                 }
-                LedgerCard(contentPadding = PaddingValues(14.dp)) {
+                LedgerCard(
+                    contentPadding = PaddingValues(14.dp),
+                    onClick = { editingDetailItem = row }
+                ) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("${row.product} (${row.nominal})", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -799,8 +809,16 @@ private fun PulsaTabContent(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
-                            IconButton(onClick = { onDeletePulsa(row.id) }) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus transaksi pulsa", modifier = Modifier.size(18.dp))
+                            Row {
+                                IconButton(
+                                    onClick = { editingDetailItem = row },
+                                    modifier = Modifier.testTag("pulsa_edit_btn_${row.id}")
+                                ) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = "Edit transaksi pulsa", modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(onClick = { onDeletePulsa(row.id) }) {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus transaksi pulsa", modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }
@@ -818,6 +836,18 @@ private fun PulsaTabContent(
                 editingStatusItem = null
             },
             onDismiss = { editingStatusItem = null }
+        )
+    }
+
+    editingDetailItem?.let { item ->
+        EditPulsaSheet(
+            item = item,
+            accounts = accounts,
+            onSave = { updated, refundAccId ->
+                onUpdatePulsaDetail(updated, refundAccId)
+                editingDetailItem = null
+            },
+            onDismiss = { editingDetailItem = null }
         )
     }
 }
@@ -967,6 +997,7 @@ private fun DebtTabContent(
     debtPayments: List<DebtPaymentEntity>,
     accounts: List<AccountEntity>,
     privacy: Boolean,
+    onUpdateDebtDetail: (DebtEntity, String, Long, Long, Long?, String, String) -> Unit,
     onRecordDebtPayment: (DebtEntity, Long, Long?, String) -> Unit,
     onAddDebtPrincipal: (DebtEntity, Long, String) -> Unit,
     onDeleteDebt: (Long) -> Unit
@@ -975,6 +1006,7 @@ private fun DebtTabContent(
     val paymentsByDebt = remember(debtPayments) { debtPayments.groupBy { it.debtId } }
     var paymentTarget by remember { mutableStateOf<Pair<DebtEntity, Boolean>?>(null) } // debt, isFullPayoff
     var topUpTarget by remember { mutableStateOf<DebtEntity?>(null) }
+    var editingDebtItem by remember { mutableStateOf<DebtEntity?>(null) }
     var expandedHistoryIds by remember { mutableStateOf(setOf<Long>()) }
 
     val totalPiutang = debts.filter { it.direction == DebtDirection.PIUTANG }.sumOf { (it.principalAmount - it.paidAmount).coerceAtLeast(0L) }
@@ -1019,11 +1051,37 @@ private fun DebtTabContent(
                             Text(
                                 text = buildString {
                                     append(debt.direction.label)
+                                    append(" • Pinjam ${formatDateOnly(debt.createdAt)}")
                                     debt.dueDate?.let { append(" • Tempo ${formatDateOnly(it)}") }
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (isPiutang && debt.phoneNumber.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = semantic.transferContainer
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Phone,
+                                            contentDescription = null,
+                                            tint = semantic.transfer,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = debt.phoneNumber,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = semantic.transfer
+                                        )
+                                    }
+                                }
+                            }
                         }
                         StatusPill(
                             text = debt.status.label,
@@ -1040,7 +1098,7 @@ private fun DebtTabContent(
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text("Sisa: ${formatRupiah(remaining, privacy)}", style = MaterialTheme.typography.labelLarge)
                             Text(
                                 "Pokok ${formatRupiah(debt.principalAmount, privacy)} • Terbayar ${formatRupiah(debt.paidAmount, privacy)}",
@@ -1048,8 +1106,16 @@ private fun DebtTabContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        IconButton(onClick = { onDeleteDebt(debt.id) }) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus catatan", modifier = Modifier.size(18.dp))
+                        Row {
+                            IconButton(
+                                onClick = { editingDebtItem = debt },
+                                modifier = Modifier.testTag("debt_edit_btn_${debt.id}")
+                            ) {
+                                Icon(Icons.Outlined.Edit, contentDescription = "Edit detail catatan", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { onDeleteDebt(debt.id) }) {
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus catatan", modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -1149,6 +1215,17 @@ private fun DebtTabContent(
                 topUpTarget = null
             },
             onDismiss = { topUpTarget = null }
+        )
+    }
+
+    editingDebtItem?.let { debt ->
+        EditDebtDialog(
+            debt = debt,
+            onSave = { personName, principal, createdAt, dueDate, note, phone ->
+                onUpdateDebtDetail(debt, personName, principal, createdAt, dueDate, note, phone)
+                editingDebtItem = null
+            },
+            onDismiss = { editingDebtItem = null }
         )
     }
 }

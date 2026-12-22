@@ -47,7 +47,7 @@ import com.example.data.local.entity.TransactionEntity
         HabitLogEntity::class,
         JournalEntryEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -124,13 +124,25 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN adminFeeAmount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN adminFeeType TEXT NOT NULL DEFAULT 'FIXED'")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN adminFeeRate REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE debts ADD COLUMN phoneNumber TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE habits ADD COLUMN targetPeriod TEXT NOT NULL DEFAULT 'DAILY'")
+                db.execSQL("ALTER TABLE habits ADD COLUMN targetCount INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE habit_logs ADD COLUMN progressCount INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun build(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
         }

@@ -35,8 +35,9 @@ object BalanceCalculator {
                 }
                 TransactionType.TRANSFER -> {
                     deltas[tx.accountId] = (deltas[tx.accountId] ?: 0L) - tx.amount
+                    val netIncoming = (tx.amount - tx.adminFeeAmount).coerceAtLeast(0L)
                     tx.toAccountId?.let { targetId ->
-                        deltas[targetId] = (deltas[targetId] ?: 0L) + tx.amount
+                        deltas[targetId] = (deltas[targetId] ?: 0L) + netIncoming
                     }
                 }
             }
