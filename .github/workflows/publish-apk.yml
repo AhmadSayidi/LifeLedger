@@ -1,0 +1,119 @@
+name: Publish Pre-built Debug APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - apk-distribution/app-debug.apk
+      - apk-distribution/app-debug.apk.sha256
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-apk-release
+  cancel-in-progress: false
+
+jobs:
+  publish-debug-apk:
+    name: Validate and Publish Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate pre-built APK and SHA-256 checksum
+        id: validate
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APK_FILE="apk-distribution/app-debug.apk"
+          SUM_FILE="apk-distribution/app-debug.apk.sha256"
+
+          if [ ! -s "$APK_FILE" ]; then
+            echo "::error::Pre-built APK is missing or empty: $APK_FILE"
+            exit 1
+          fi
+
+          if [ ! -s "$SUM_FILE" ]; then
+            echo "::error::Checksum file is missing or empty: $SUM_FILE"
+            exit 1
+          fi
+
+          echo "Verifying SHA-256 checksum..."
+          (cd apk-distribution && sha256sum -c app-debug.apk.sha256)
+
+          echo "Verifying APK archive integrity..."
+          unzip -tq "$APK_FILE"
+
+          APK_BYTES=$(stat -c '%s' "$APK_FILE")
+          APK_HUMAN=$(du -h "$APK_FILE" | awk '{print $1}')
+          APK_SHA256=$(sha256sum "$APK_FILE" | awk '{print $1}')
+
+          echo "apk_bytes=$APK_BYTES" >> "$GITHUB_OUTPUT"
+          echo "apk_human=$APK_HUMAN" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_NAME: LifeLedger
+          APPLICATION_ID: com.aistudio.lifeledger.vxqkmp
+        run: |
+          set -euo pipefail
+
+          TAG="debug-apk-build-${{ github.run_number }}-${{ github.run_attempt }}"
+          APK_BYTES="${{ steps.validate.outputs.apk_bytes }}"
+          APK_HUMAN="${{ steps.validate.outputs.apk_human }}"
+          APK_SHA256="${{ steps.validate.outputs.apk_sha256 }}"
+          NOTES=$(cat <<EOF
+          Pre-built Android Debug APK for **${APP_NAME}** (\`${APPLICATION_ID}\`).
+
+          - Build environment: Google AI Studio Android Native Environment
+          - Artifact: \`app-debug.apk\` (debug build for testing on compatible Android devices)
+          - Size: ${APK_HUMAN} (${APK_BYTES} bytes)
+          - SHA-256: \`${APK_SHA256}\`
+
+          *Note: GitHub Actions only validates and publishes this pre-built APK without recompiling.*
+          EOF
+          )
+
+          gh release create "$TAG" "apk-distribution/app-debug.apk" \
+            --title "${APP_NAME} Debug APK (${TAG})" \
+            --notes "$NOTES" \
+            --latest
+
+          RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/${TAG}"
+          DIRECT_URL="https://github.com/${{ github.repository }}/releases/latest/download/app-debug.apk"
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "release_url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
+          echo "direct_url=$DIRECT_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Write publication summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## APK Release Summary"
+            echo ""
+            if [ "${{ job.status }}" = "success" ]; then
+              echo "- **Status**: SUCCESSFUL"
+            else
+              echo "- **Status**: FAILED (${{ job.status }})"
+            fi
+            echo "- **Application**: LifeLedger"
+            echo "- **Application ID**: \`com.aistudio.lifeledger.vxqkmp\`"
+            echo "- **Release Tag**: \`${{ steps.release.outputs.tag || 'N/A' }}\`"
+            echo "- **APK Size**: ${{ steps.validate.outputs.apk_human || 'N/A' }} (${{ steps.validate.outputs.apk_bytes || '0' }} bytes)"
+            echo "- **SHA-256**: \`${{ steps.validate.outputs.apk_sha256 || 'N/A' }}\`"
+            echo "- **Release Page**: ${{ steps.release.outputs.release_url || 'N/A' }}"
+            echo "- **Direct Download URL**: ${{ steps.release.outputs.direct_url || 'N/A' }}"
+          } >> "$GITHUB_STEP_SUMMARY"
