@@ -247,10 +247,33 @@ class LifeLedgerRepository(private val db: AppDatabase) {
         }
     suspend fun deleteInvestment(id: Long) = db.investmentDao().deleteById(id)
 
-    // --- Mood ---
+    // --- Mood (Maksimal 1 per tanggal yyyy-MM-dd) ---
     val allMoods: Flow<List<MoodLogEntity>> = db.moodLogDao().observeAll()
     fun latestMoodToday(): Flow<MoodLogEntity?> = db.moodLogDao().observeLatestForDate(todayIsoDate())
-    suspend fun addMood(mood: MoodLogEntity): Long = db.moodLogDao().insert(mood)
+
+    /**
+     * Inserts a new mood for [mood.logDate] or updates the existing row if one already exists.
+     * Returns true if an existing row was updated, false if newly inserted.
+     */
+    suspend fun upsertMoodForDate(mood: MoodLogEntity): Boolean = db.withTransaction {
+        val existing = db.moodLogDao().getForDate(mood.logDate)
+        if (existing != null) {
+            db.moodLogDao().update(
+                existing.copy(
+                    moodLevel = mood.moodLevel,
+                    moodLabel = mood.moodLabel,
+                    tags = mood.tags.ifBlank { existing.tags },
+                    note = mood.note.ifBlank { existing.note },
+                    recordedAt = System.currentTimeMillis()
+                )
+            )
+            true
+        } else {
+            db.moodLogDao().insert(mood.copy(recordedAt = System.currentTimeMillis()))
+            false
+        }
+    }
+
     suspend fun deleteMood(id: Long) = db.moodLogDao().deleteById(id)
 
     // --- Log Aktivitas ---
@@ -279,6 +302,25 @@ class LifeLedgerRepository(private val db: AppDatabase) {
             db.habitDao().updateHabit(habit)
             habit.id
         }
+    suspend fun updateHabitAlarm(
+        habitId: Long,
+        reminderTime: String?,
+        alarmEnabled: Boolean,
+        alarmRepeatDays: String,
+        alarmSoundEnabled: Boolean,
+        alarmVibrateEnabled: Boolean
+    ): HabitEntity? = db.withTransaction {
+        db.habitDao().updateAlarmSettings(
+            habitId = habitId,
+            reminderTime = reminderTime,
+            alarmEnabled = alarmEnabled,
+            alarmRepeatDays = alarmRepeatDays,
+            alarmSoundEnabled = alarmSoundEnabled,
+            alarmVibrateEnabled = alarmVibrateEnabled
+        )
+        db.habitDao().getHabitById(habitId)
+    }
+
     suspend fun deleteHabit(id: Long) = db.habitDao().deleteHabitById(id)
 
     private suspend fun recalculateHabitStreakLocked(habitId: Long) {

@@ -24,11 +24,17 @@ interface MoodLogDao {
     @Query("SELECT * FROM mood_logs ORDER BY recordedAt DESC")
     suspend fun getAllOnce(): List<MoodLogEntity>
 
+    @Query("SELECT * FROM mood_logs WHERE logDate = :logDate LIMIT 1")
+    suspend fun getForDate(logDate: String): MoodLogEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(mood: MoodLogEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(moods: List<MoodLogEntity>)
+
+    @Update
+    suspend fun update(mood: MoodLogEntity)
 
     @Query("DELETE FROM mood_logs WHERE id = :id")
     suspend fun deleteById(id: Long)
@@ -125,6 +131,26 @@ interface HabitDao {
 
     @Query("UPDATE habits SET freezeCount = :freezeCount, freezeUsedCount = :freezeUsedCount WHERE id = :habitId")
     suspend fun updateFreezeTokens(habitId: Long, freezeCount: Int, freezeUsedCount: Int)
+
+    @Query(
+        """
+        UPDATE habits
+        SET reminderTime = :reminderTime,
+            alarmEnabled = :alarmEnabled,
+            alarmRepeatDays = :alarmRepeatDays,
+            alarmSoundEnabled = :alarmSoundEnabled,
+            alarmVibrateEnabled = :alarmVibrateEnabled
+        WHERE id = :habitId
+        """
+    )
+    suspend fun updateAlarmSettings(
+        habitId: Long,
+        reminderTime: String?,
+        alarmEnabled: Boolean,
+        alarmRepeatDays: String,
+        alarmSoundEnabled: Boolean,
+        alarmVibrateEnabled: Boolean
+    )
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLog(log: HabitLogEntity): Long

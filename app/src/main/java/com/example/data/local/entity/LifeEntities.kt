@@ -9,7 +9,7 @@ import com.example.core.model.SchedulePriority
 
 @Entity(
     tableName = "mood_logs",
-    indices = [Index("logDate"), Index("recordedAt")]
+    indices = [Index(value = ["logDate"], unique = true), Index("recordedAt")]
 )
 data class MoodLogEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -61,6 +61,10 @@ data class HabitEntity(
     val colorHex: String = "#3D6B57",
     val targetPerWeek: Int = 7,
     val reminderTime: String? = null, // HH:mm
+    val alarmEnabled: Boolean = false,
+    val alarmRepeatDays: String = "1,2,3,4,5,6,7", // 1=Sen .. 7=Min
+    val alarmSoundEnabled: Boolean = true,
+    val alarmVibrateEnabled: Boolean = true,
     val currentStreak: Int = 0,
     val bestStreak: Int = 0,
     val freezeCount: Int = 2,

@@ -36,6 +36,14 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.AlarmOff
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -45,9 +53,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.util.IconColorCatalog
 import com.example.core.util.formatDateTime
+import com.example.core.util.formatTimeOnly
 import com.example.core.util.moodEmojiAndLabel
 import com.example.core.util.shiftIsoDate
 import com.example.core.util.todayIsoDate
+import com.example.data.local.entity.HabitEntity
+import com.example.notification.HabitAlarmScheduler
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.IconCircleBadge
 import com.example.ui.components.LedgerCard
@@ -69,6 +80,7 @@ fun ActivityScreen(
     onToggleHabitForDate: (Long, String) -> Unit,
     onToggleFreezeForDate: (Long, String) -> Unit,
     onAddFreezeToken: (Long) -> Unit,
+    onSaveHabitAlarm: (HabitEntity, String, Boolean, String, Boolean, Boolean) -> Unit,
     onDeleteHabit: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -128,6 +140,7 @@ fun ActivityScreen(
                     onToggleHabitForDate = onToggleHabitForDate,
                     onToggleFreezeForDate = onToggleFreezeForDate,
                     onAddFreezeToken = onAddFreezeToken,
+                    onSaveHabitAlarm = onSaveHabitAlarm,
                     onDeleteHabit = onDeleteHabit
                 )
             }
@@ -141,6 +154,8 @@ private fun MoodTabContent(
     onAddMoodQuick: (Int) -> Unit,
     onDeleteMood: (Long) -> Unit
 ) {
+    val todayMood = state.life.latestMoodToday
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
@@ -149,9 +164,20 @@ private fun MoodTabContent(
         item {
             LedgerCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
                 Text(
-                    text = "Bagaimana perasaanmu sekarang?",
+                    text = "Bagaimana perasaanmu hari ini?",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = if (todayMood != null) {
+                        val (tEmoji, tLabel) = moodEmojiAndLabel(todayMood.moodLevel)
+                        "Terpilih: $tEmoji $tLabel (${formatTimeOnly(todayMood.recordedAt)}) • Ketuk ulang untuk mengganti"
+                    } else {
+                        "Maksimal 1 catatan mood per hari. Pilih ikon di bawah."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                 )
                 Spacer(Modifier.height(12.dp))
                 Row(
@@ -160,10 +186,21 @@ private fun MoodTabContent(
                 ) {
                     (1..5).forEach { level ->
                         val (emoji, label) = moodEmojiAndLabel(level)
+                        val isSelected = todayMood?.moodLevel == level
                         Surface(
                             onClick = { onAddMoodQuick(level) },
                             shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.surface
+                            } else {
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
+                            },
+                            border = if (isSelected) {
+                                BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                            } else {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            },
+                            tonalElevation = if (isSelected) 4.dp else 0.dp,
                             modifier = Modifier
                                 .weight(1f)
                                 .padding(horizontal = 3.dp)
@@ -177,7 +214,10 @@ private fun MoodTabContent(
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = label,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    ),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -373,9 +413,11 @@ private fun HabitTabContent(
     onToggleHabitForDate: (Long, String) -> Unit,
     onToggleFreezeForDate: (Long, String) -> Unit,
     onAddFreezeToken: (Long) -> Unit,
+    onSaveHabitAlarm: (HabitEntity, String, Boolean, String, Boolean, Boolean) -> Unit,
     onDeleteHabit: (Long) -> Unit
 ) {
     val semantic = LocalSemanticColors.current
+    var editingAlarmHabit by remember { mutableStateOf<HabitEntity?>(null) }
     val today = todayIsoDate()
     val yesterday = shiftIsoDate(today, -1)
     val last7Dates = (6 downTo 0).map { shiftIsoDate(today, -it) }
@@ -562,6 +604,58 @@ private fun HabitTabContent(
                         }
                     }
 
+                    Spacer(Modifier.height(8.dp))
+                    val repeatLabel = HabitAlarmScheduler.formatRepeatDaysLabel(habit.alarmRepeatDays)
+                    Surface(
+                        onClick = { editingAlarmHabit = habit },
+                        shape = MaterialTheme.shapes.small,
+                        color = if (habit.alarmEnabled) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("habit_alarm_button_${habit.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = if (habit.alarmEnabled) Icons.Outlined.NotificationsActive else Icons.Outlined.AlarmOff,
+                                    contentDescription = "Pengaturan alarm kebiasaan",
+                                    tint = if (habit.alarmEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (habit.alarmEnabled && !habit.reminderTime.isNullOrBlank()) {
+                                        "Alarm ${habit.reminderTime} • $repeatLabel"
+                                    } else {
+                                        "Atur Alarm Kebiasaan"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (habit.alarmEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = if (habit.alarmEnabled) "Aktif" else "Atur",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (habit.alarmEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                            )
+                        }
+                    }
+
                     if (yesterdayMissed && habit.freezeCount > 0) {
                         Spacer(Modifier.height(6.dp))
                         FilledTonalButton(
@@ -586,5 +680,16 @@ private fun HabitTabContent(
                 }
             }
         }
+    }
+
+    editingAlarmHabit?.let { habit ->
+        HabitAlarmDialog(
+            habit = habit,
+            onSave = { timeHm, enabled, repeatDaysCsv, soundEnabled, vibrateEnabled ->
+                onSaveHabitAlarm(habit, timeHm, enabled, repeatDaysCsv, soundEnabled, vibrateEnabled)
+                editingAlarmHabit = null
+            },
+            onDismiss = { editingAlarmHabit = null }
+        )
     }
 }

@@ -358,6 +358,9 @@ private fun LifeLedgerRootScaffold(
                             onToggleHabitForDate = { id, date -> vm.toggleHabitForDate(id, date) },
                             onToggleFreezeForDate = { id, date -> vm.toggleFreezeForDate(id, date) },
                             onAddFreezeToken = { id -> vm.addFreezeToken(id) },
+                            onSaveHabitAlarm = { habit, timeHm, enabled, daysCsv, sound, vibrate ->
+                                vm.saveHabitAlarm(habit, timeHm, enabled, daysCsv, sound, vibrate)
+                            },
                             onDeleteHabit = { vm.deleteHabit(it) }
                         )
                         MainTab.JOURNAL -> JournalScreen(

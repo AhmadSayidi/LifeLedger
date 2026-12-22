@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import com.example.core.di.AppContainer
+import com.example.notification.HabitAlarmScheduler
 import com.example.widget.WidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +21,7 @@ class LifeLedgerApp : Application() {
         container.reminderScheduler.initializeChannels()
         appScope.launch {
             container.seeder.seedIfEmpty()
+            HabitAlarmScheduler.rescheduleAllActiveAlarms(this@LifeLedgerApp)
             WidgetUpdater.refreshAllSuspend(this@LifeLedgerApp)
         }
     }

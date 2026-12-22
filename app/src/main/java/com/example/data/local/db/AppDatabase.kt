@@ -47,7 +47,7 @@ import com.example.data.local.entity.TransactionEntity
         HabitLogEntity::class,
         JournalEntryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -103,13 +103,34 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                // Keep only the latest mood entry per date before enforcing uniqueness
+                db.execSQL(
+                    """
+                    DELETE FROM mood_logs
+                    WHERE id NOT IN (
+                        SELECT MAX(id) FROM mood_logs GROUP BY logDate
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("DROP INDEX IF EXISTS `index_mood_logs_logDate`")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_mood_logs_logDate` ON `mood_logs` (`logDate`)")
+
+                db.execSQL("ALTER TABLE habits ADD COLUMN alarmEnabled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE habits ADD COLUMN alarmRepeatDays TEXT NOT NULL DEFAULT '1,2,3,4,5,6,7'")
+                db.execSQL("ALTER TABLE habits ADD COLUMN alarmSoundEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE habits ADD COLUMN alarmVibrateEnabled INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
         fun build(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
         }

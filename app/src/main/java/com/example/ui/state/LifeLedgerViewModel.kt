@@ -33,6 +33,7 @@ import com.example.data.local.entity.PulsaTransactionEntity
 import com.example.data.local.entity.ScheduleEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.domain.usecase.BalanceCalculator
+import com.example.notification.HabitAlarmScheduler
 import com.example.security.PinHasher
 import com.example.widget.WidgetUpdater
 import kotlin.math.roundToLong
@@ -204,6 +205,8 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     fun restoreBackup(uri: Uri) = viewModelScope.launch {
         container.backupManager.restoreFromUri(uri)
             .onSuccess { summary: BackupSummary ->
+                HabitAlarmScheduler.rescheduleAllActiveAlarms(container.appContext)
+                WidgetUpdater.refreshAll(container.appContext)
                 _toastMessage.emit("Restore berhasil: ${summary.totalRecords} data dipulihkan.")
             }
             .onFailure {
@@ -498,10 +501,10 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         _toastMessage.emit("Aset dihapus.")
     }
 
-    // --- Mood ---
+    // --- Mood (Maksimal 1x sehari) ---
     fun addMood(level: Int, tags: String, note: String) = viewModelScope.launch {
         val (_, label) = moodEmojiAndLabel(level)
-        repo.addMood(
+        val wasUpdated = repo.upsertMoodForDate(
             MoodLogEntity(
                 moodLevel = level,
                 moodLabel = label,
@@ -510,7 +513,10 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                 logDate = todayIsoDate()
             )
         )
-        _toastMessage.emit("Mood hari ini dicatat.")
+        _toastMessage.emit(
+            if (wasUpdated) "Mood hari ini diperbarui."
+            else "Mood hari ini dicatat."
+        )
     }
 
     fun deleteMood(id: Long) = viewModelScope.launch {
@@ -598,7 +604,34 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         _toastMessage.emit("Token Streak Freeze +1 ditambahkan.")
     }
 
+    fun saveHabitAlarm(
+        habit: HabitEntity,
+        reminderTime: String,
+        alarmEnabled: Boolean,
+        alarmRepeatDays: String,
+        alarmSoundEnabled: Boolean,
+        alarmVibrateEnabled: Boolean
+    ) = viewModelScope.launch {
+        val updated = repo.updateHabitAlarm(
+            habitId = habit.id,
+            reminderTime = reminderTime,
+            alarmEnabled = alarmEnabled,
+            alarmRepeatDays = alarmRepeatDays,
+            alarmSoundEnabled = alarmSoundEnabled,
+            alarmVibrateEnabled = alarmVibrateEnabled
+        )
+        if (updated != null && alarmEnabled) {
+            HabitAlarmScheduler.scheduleHabitAlarm(container.appContext, updated)
+            val daysLabel = HabitAlarmScheduler.formatRepeatDaysLabel(alarmRepeatDays)
+            _toastMessage.emit("Alarm disetel pukul $reminderTime ($daysLabel).")
+        } else {
+            HabitAlarmScheduler.cancelHabitAlarm(container.appContext, habit.id)
+            _toastMessage.emit("Alarm kebiasaan dinonaktifkan.")
+        }
+    }
+
     fun deleteHabit(id: Long) = viewModelScope.launch {
+        HabitAlarmScheduler.cancelHabitAlarm(container.appContext, id)
         repo.deleteHabit(id)
         WidgetUpdater.refreshAll(container.appContext)
     }
