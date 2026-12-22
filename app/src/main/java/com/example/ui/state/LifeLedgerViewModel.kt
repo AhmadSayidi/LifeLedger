@@ -1,0 +1,547 @@
+package com.example.ui.state
+
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.core.di.AppContainer
+import com.example.core.model.AccountType
+import com.example.core.model.AssetType
+import com.example.core.model.CategoryKind
+import com.example.core.model.DebtDirection
+import com.example.core.model.DebtStatus
+import com.example.core.model.PulsaSource
+import com.example.core.model.SchedulePriority
+import com.example.core.model.ThemeMode
+import com.example.core.model.TransactionType
+import com.example.core.model.TransferLabel
+import com.example.core.util.formatDateTime
+import com.example.core.util.moodEmojiAndLabel
+import com.example.core.util.todayIsoDate
+import com.example.data.backup.BackupSummary
+import com.example.data.import_pulsa.PulsaImportPreview
+import com.example.data.local.entity.AccountEntity
+import com.example.data.local.entity.ActivityLogEntity
+import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.DebtEntity
+import com.example.data.local.entity.HabitEntity
+import com.example.data.local.entity.InvestmentEntity
+import com.example.data.local.entity.JournalEntryEntity
+import com.example.data.local.entity.MoodLogEntity
+import com.example.data.local.entity.PulsaTransactionEntity
+import com.example.data.local.entity.ScheduleEntity
+import com.example.data.local.entity.TransactionEntity
+import com.example.domain.usecase.BalanceCalculator
+import com.example.security.PinHasher
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
+    private val repo = container.repository
+    private val prefsStore = container.preferencesStore
+
+    private val _toastMessage = MutableSharedFlow<String>()
+    val toastMessage: SharedFlow<String> = _toastMessage.asSharedFlow()
+
+    private val _pulsaImportPreview = MutableStateFlow<PulsaImportPreview?>(null)
+    val pulsaImportPreview: StateFlow<PulsaImportPreview?> = _pulsaImportPreview.asStateFlow()
+
+    private val financeFlow = combine(
+        repo.activeAccounts,
+        repo.activeCategories,
+        repo.allTransactions,
+        repo.allPulsaTransactions,
+        repo.allDebts,
+        repo.allInvestments
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val accounts = values[0] as List<AccountEntity>
+        @Suppress("UNCHECKED_CAST")
+        val categories = values[1] as List<CategoryEntity>
+        @Suppress("UNCHECKED_CAST")
+        val transactions = values[2] as List<TransactionEntity>
+        @Suppress("UNCHECKED_CAST")
+        val pulsa = values[3] as List<PulsaTransactionEntity>
+        @Suppress("UNCHECKED_CAST")
+        val debts = values[4] as List<DebtEntity>
+        @Suppress("UNCHECKED_CAST")
+        val investments = values[5] as List<InvestmentEntity>
+
+        FinanceSnapshot(
+            accounts = accounts,
+            categories = categories,
+            transactions = transactions,
+            pulsaTransactions = pulsa,
+            debts = debts,
+            investments = investments,
+            balances = BalanceCalculator.calculate(accounts, transactions)
+        )
+    }
+
+    private val lifeFlow = combine(
+        repo.allMoods,
+        repo.latestMoodToday(),
+        repo.allActivities,
+        repo.allSchedules,
+        repo.upcomingSchedules(3),
+        repo.activeHabits,
+        repo.allHabitLogs,
+        repo.allJournalEntries
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        LifeSnapshot(
+            moods = values[0] as List<MoodLogEntity>,
+            latestMoodToday = values[1] as MoodLogEntity?,
+            activities = values[2] as List<ActivityLogEntity>,
+            schedules = values[3] as List<ScheduleEntity>,
+            upcomingSchedules = values[4] as List<ScheduleEntity>,
+            habits = values[5] as List<HabitEntity>,
+            habitLogs = values[6] as List<com.example.data.local.entity.HabitLogEntity>,
+            journals = values[7] as List<JournalEntryEntity>
+        )
+    }
+
+    val uiState: StateFlow<MainUiState> = combine(
+        financeFlow,
+        lifeFlow,
+        prefsStore.preferences
+    ) { finance, life, prefs ->
+        MainUiState(finance = finance, life = life, prefs = prefs, isLoaded = true)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = MainUiState()
+    )
+
+    // --- Preferences ---
+    fun togglePrivacyMode() = viewModelScope.launch {
+        prefsStore.setPrivacyEnabled(!uiState.value.prefs.isPrivacyEnabled)
+    }
+
+    fun setThemeMode(mode: ThemeMode) = viewModelScope.launch {
+        prefsStore.setThemeMode(mode)
+    }
+
+    fun setHabitReminder(enabled: Boolean) = viewModelScope.launch {
+        prefsStore.setHabitReminder(enabled)
+    }
+
+    fun setScheduleReminder(enabled: Boolean) = viewModelScope.launch {
+        prefsStore.setScheduleReminder(enabled)
+    }
+
+    fun setJournalReminder(enabled: Boolean) = viewModelScope.launch {
+        prefsStore.setJournalReminder(enabled)
+    }
+
+    fun setWidgetMaskBalances(enabled: Boolean) = viewModelScope.launch {
+        prefsStore.setWidgetMaskBalances(enabled)
+    }
+
+    fun saveNewPin(pin: String) = viewModelScope.launch {
+        if (pin.length != 6 || !pin.all { it.isDigit() }) {
+            _toastMessage.emit("PIN harus terdiri dari 6 angka.")
+            return@launch
+        }
+        val salt = PinHasher.generateSalt()
+        val hash = PinHasher.hashPin(pin, salt)
+        prefsStore.savePin(hash = hash, salt = salt, enableLock = true)
+        _toastMessage.emit("Kunci PIN berhasil diaktifkan.")
+    }
+
+    fun setAppLockEnabled(enabled: Boolean) = viewModelScope.launch {
+        if (enabled && uiState.value.prefs.pinHash.isBlank()) {
+            _toastMessage.emit("Atur PIN 6 digit terlebih dahulu.")
+            return@launch
+        }
+        prefsStore.setAppLockEnabled(enabled)
+    }
+
+    fun setBiometricEnabled(enabled: Boolean) = viewModelScope.launch {
+        if (enabled && uiState.value.prefs.pinHash.isBlank()) {
+            _toastMessage.emit("Aktifkan PIN sebagai cadangan biometrik terlebih dahulu.")
+            return@launch
+        }
+        prefsStore.setBiometricEnabled(enabled)
+    }
+
+    fun removePin() = viewModelScope.launch {
+        prefsStore.clearPin()
+        _toastMessage.emit("PIN dan kunci aplikasi dinonaktifkan.")
+    }
+
+    // --- Backup & Restore ---
+    fun exportBackup(uri: Uri) = viewModelScope.launch {
+        container.backupManager.exportToUri(uri)
+            .onSuccess { summary: BackupSummary ->
+                prefsStore.setLastBackupAt(System.currentTimeMillis())
+                _toastMessage.emit("Backup berhasil: ${summary.totalRecords} data tersimpan.")
+            }
+            .onFailure {
+                _toastMessage.emit("Backup gagal: ${it.localizedMessage ?: "terjadi kesalahan"}")
+            }
+    }
+
+    fun restoreBackup(uri: Uri) = viewModelScope.launch {
+        container.backupManager.restoreFromUri(uri)
+            .onSuccess { summary: BackupSummary ->
+                _toastMessage.emit("Restore berhasil: ${summary.totalRecords} data dipulihkan.")
+            }
+            .onFailure {
+                _toastMessage.emit("Restore gagal: ${it.localizedMessage ?: "file tidak valid"}")
+            }
+    }
+
+    // --- Pulsa Import Scaffold ---
+    fun inspectPulsaImportFile(uri: Uri) = viewModelScope.launch {
+        container.pulsaImportCoordinator.inspectSelectedFile(uri)
+            .onSuccess { preview -> _pulsaImportPreview.value = preview }
+            .onFailure { _toastMessage.emit("Gagal membaca file: ${it.localizedMessage}") }
+    }
+
+    fun dismissPulsaImportPreview() {
+        _pulsaImportPreview.value = null
+    }
+
+    // --- Accounts CRUD ---
+    fun saveAccount(
+        id: Long = 0L,
+        name: String,
+        type: AccountType,
+        initialBalance: Long,
+        iconName: String,
+        colorHex: String
+    ) = viewModelScope.launch {
+        repo.saveAccount(
+            AccountEntity(
+                id = id,
+                name = name.trim(),
+                type = type,
+                initialBalance = initialBalance,
+                iconName = iconName,
+                colorHex = colorHex
+            )
+        )
+        _toastMessage.emit(if (id == 0L) "Rekening ditambahkan." else "Rekening diperbarui.")
+    }
+
+    fun archiveAccount(id: Long) = viewModelScope.launch {
+        repo.deleteOrArchiveAccount(id)
+        _toastMessage.emit("Rekening diarsipkan.")
+    }
+
+    // --- Categories CRUD ---
+    fun saveCategory(
+        id: Long = 0L,
+        name: String,
+        kind: CategoryKind,
+        iconName: String,
+        colorHex: String
+    ) = viewModelScope.launch {
+        repo.saveCategory(
+            CategoryEntity(
+                id = id,
+                name = name.trim(),
+                kind = kind,
+                iconName = iconName,
+                colorHex = colorHex
+            )
+        )
+        _toastMessage.emit(if (id == 0L) "Kategori ditambahkan." else "Kategori diperbarui.")
+    }
+
+    fun archiveCategory(id: Long) = viewModelScope.launch {
+        repo.deleteOrArchiveCategory(id)
+        _toastMessage.emit("Kategori dihapus.")
+    }
+
+    // --- Transactions ---
+    fun saveTransaction(
+        id: Long = 0L,
+        type: TransactionType,
+        transferLabel: TransferLabel = TransferLabel.NORMAL,
+        amount: Long,
+        accountId: Long,
+        toAccountId: Long? = null,
+        categoryId: Long? = null,
+        title: String,
+        note: String = "",
+        occurredAt: Long = System.currentTimeMillis()
+    ) = viewModelScope.launch {
+        repo.saveTransaction(
+            TransactionEntity(
+                id = id,
+                type = type,
+                transferLabel = transferLabel,
+                amount = amount,
+                accountId = accountId,
+                toAccountId = toAccountId,
+                categoryId = categoryId,
+                title = title.trim().ifEmpty {
+                    if (type == TransactionType.TRANSFER) transferLabel.label else type.label
+                },
+                note = note.trim(),
+                occurredAt = occurredAt
+            )
+        )
+        _toastMessage.emit(
+            if (id == 0L) "Transaksi tersimpan & saldo diperbarui."
+            else "Transaksi diperbarui & saldo dihitung ulang."
+        )
+    }
+
+    fun deleteTransaction(id: Long) = viewModelScope.launch {
+        repo.deleteTransaction(id)
+        _toastMessage.emit("Transaksi dihapus & saldo dihitung ulang.")
+    }
+
+    // --- Pulsa ---
+    fun savePulsa(
+        externalId: String,
+        product: String,
+        provider: String,
+        nominal: String,
+        customerId: String,
+        phoneNumber: String,
+        price: Long,
+        costPrice: Long?,
+        paymentMethod: String,
+        status: String,
+        accountId: Long?
+    ) = viewModelScope.launch {
+        val now = System.currentTimeMillis()
+        repo.savePulsaTransaction(
+            PulsaTransactionEntity(
+                externalId = externalId.trim().ifEmpty { "PL-${now % 1_000_000}" },
+                product = product.trim(),
+                provider = provider.trim(),
+                nominal = nominal.trim(),
+                customerId = customerId.trim(),
+                phoneNumber = phoneNumber.trim(),
+                price = price,
+                costPrice = costPrice,
+                paymentMethod = paymentMethod.trim().ifEmpty { "Tunai" },
+                transactionDate = now,
+                rawDateText = formatDateTime(now),
+                status = status,
+                accountId = accountId,
+                source = PulsaSource.MANUAL
+            )
+        )
+        _toastMessage.emit("Transaksi pulsa tersimpan.")
+    }
+
+    fun deletePulsa(id: Long) = viewModelScope.launch {
+        repo.deletePulsaTransaction(id)
+        _toastMessage.emit("Transaksi pulsa dihapus.")
+    }
+
+    // --- Debts ---
+    fun saveDebt(
+        direction: DebtDirection,
+        personName: String,
+        principalAmount: Long,
+        note: String,
+        accountId: Long?
+    ) = viewModelScope.launch {
+        repo.saveDebt(
+            DebtEntity(
+                direction = direction,
+                personName = personName.trim(),
+                principalAmount = principalAmount,
+                paidAmount = 0L,
+                status = DebtStatus.BELUM_LUNAS,
+                accountId = accountId,
+                note = note.trim()
+            )
+        )
+        _toastMessage.emit("Catatan ${direction.label.lowercase()} tersimpan.")
+    }
+
+    fun recordDebtPayment(debt: DebtEntity, amount: Long) = viewModelScope.launch {
+        if (amount <= 0L) return@launch
+        repo.recordDebtPayment(debt, amount)
+        _toastMessage.emit("Pembayaran dicatat.")
+    }
+
+    fun deleteDebt(id: Long) = viewModelScope.launch {
+        repo.deleteDebt(id)
+        _toastMessage.emit("Catatan dihapus.")
+    }
+
+    // --- Investments ---
+    fun saveInvestment(
+        assetName: String,
+        assetType: AssetType,
+        units: Double,
+        averageBuyPrice: Long,
+        currentPrice: Long,
+        accountId: Long?,
+        note: String
+    ) = viewModelScope.launch {
+        repo.saveInvestment(
+            InvestmentEntity(
+                assetName = assetName.trim(),
+                assetType = assetType,
+                units = units,
+                averageBuyPrice = averageBuyPrice,
+                currentPrice = currentPrice,
+                accountId = accountId,
+                note = note.trim()
+            )
+        )
+        _toastMessage.emit("Aset investasi tersimpan.")
+    }
+
+    fun deleteInvestment(id: Long) = viewModelScope.launch {
+        repo.deleteInvestment(id)
+        _toastMessage.emit("Aset dihapus.")
+    }
+
+    // --- Mood ---
+    fun addMood(level: Int, tags: String, note: String) = viewModelScope.launch {
+        val (_, label) = moodEmojiAndLabel(level)
+        repo.addMood(
+            MoodLogEntity(
+                moodLevel = level,
+                moodLabel = label,
+                tags = tags.trim(),
+                note = note.trim(),
+                logDate = todayIsoDate()
+            )
+        )
+        _toastMessage.emit("Mood hari ini dicatat.")
+    }
+
+    fun deleteMood(id: Long) = viewModelScope.launch {
+        repo.deleteMood(id)
+    }
+
+    // --- Activity Log ---
+    fun addActivity(title: String, category: String, durationMinutes: Int, note: String) = viewModelScope.launch {
+        repo.addActivity(
+            ActivityLogEntity(
+                title = title.trim(),
+                category = category.trim().ifEmpty { "Umum" },
+                durationMinutes = durationMinutes.coerceAtLeast(1),
+                note = note.trim(),
+                logDate = todayIsoDate()
+            )
+        )
+        _toastMessage.emit("Aktivitas tercatat.")
+    }
+
+    fun deleteActivity(id: Long) = viewModelScope.launch {
+        repo.deleteActivity(id)
+    }
+
+    // --- Schedules ---
+    fun addSchedule(
+        title: String,
+        description: String,
+        startTimeMillis: Long,
+        priority: SchedulePriority
+    ) = viewModelScope.launch {
+        repo.saveSchedule(
+            ScheduleEntity(
+                title = title.trim(),
+                description = description.trim(),
+                startTime = startTimeMillis,
+                priority = priority
+            )
+        )
+        _toastMessage.emit("Jadwal ditambahkan.")
+    }
+
+    fun toggleScheduleCompleted(id: Long, completed: Boolean) = viewModelScope.launch {
+        repo.toggleScheduleCompleted(id, completed)
+    }
+
+    fun deleteSchedule(id: Long) = viewModelScope.launch {
+        repo.deleteSchedule(id)
+    }
+
+    // --- Habits ---
+    fun addHabit(name: String, description: String, iconName: String, colorHex: String, targetPerWeek: Int) = viewModelScope.launch {
+        repo.saveHabit(
+            HabitEntity(
+                name = name.trim(),
+                description = description.trim(),
+                iconName = iconName,
+                colorHex = colorHex,
+                targetPerWeek = targetPerWeek.coerceIn(1, 7)
+            )
+        )
+        _toastMessage.emit("Kebiasaan baru ditambahkan.")
+    }
+
+    fun toggleHabitForDate(habitId: Long, isoDate: String = todayIsoDate()) = viewModelScope.launch {
+        repo.toggleHabitForDate(habitId, isoDate)
+    }
+
+    fun toggleHabitToday(habitId: Long) = toggleHabitForDate(habitId, todayIsoDate())
+
+    fun toggleFreezeForDate(habitId: Long, isoDate: String) = viewModelScope.launch {
+        val changed = repo.toggleFreezeForDate(habitId, isoDate)
+        if (changed) {
+            _toastMessage.emit("Status Streak Freeze diperbarui untuk $isoDate.")
+        } else {
+            _toastMessage.emit("Tidak bisa memakai Freeze (token habis atau hari sudah selesai).")
+        }
+    }
+
+    fun addFreezeToken(habitId: Long) = viewModelScope.launch {
+        repo.addFreezeToken(habitId)
+        _toastMessage.emit("Token Streak Freeze +1 ditambahkan.")
+    }
+
+    fun deleteHabit(id: Long) = viewModelScope.launch {
+        repo.deleteHabit(id)
+    }
+
+    // --- Journal ---
+    fun saveJournal(
+        existingId: Long,
+        entryDate: String,
+        title: String,
+        content: String,
+        gratitudeNote: String,
+        moodLevel: Int?,
+        tags: String
+    ) = viewModelScope.launch {
+        repo.saveJournalEntry(
+            JournalEntryEntity(
+                id = existingId,
+                entryDate = entryDate,
+                title = title.trim().ifEmpty { "Refleksi $entryDate" },
+                content = content.trim(),
+                gratitudeNote = gratitudeNote.trim(),
+                moodLevel = moodLevel,
+                tags = tags.trim()
+            )
+        )
+        _toastMessage.emit("Jurnal tersimpan untuk $entryDate.")
+    }
+
+    fun deleteJournal(id: Long) = viewModelScope.launch {
+        repo.deleteJournalEntry(id)
+        _toastMessage.emit("Entri jurnal dihapus.")
+    }
+
+    companion object {
+        fun factory(container: AppContainer): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return LifeLedgerViewModel(container) as T
+            }
+        }
+    }
+}

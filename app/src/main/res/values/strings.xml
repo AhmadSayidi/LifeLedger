@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">LifeLedger</string>
+    <string name="widget_description">Ringkasan saldo Pribadi, Bisnis, dan Investasi LifeLedger</string>
+</resources>

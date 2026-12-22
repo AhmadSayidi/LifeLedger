@@ -1,0 +1,44 @@
+package com.example.ui.state
+
+import com.example.data.local.entity.AccountEntity
+import com.example.data.local.entity.ActivityLogEntity
+import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.DebtEntity
+import com.example.data.local.entity.HabitEntity
+import com.example.data.local.entity.HabitLogEntity
+import com.example.data.local.entity.InvestmentEntity
+import com.example.data.local.entity.JournalEntryEntity
+import com.example.data.local.entity.MoodLogEntity
+import com.example.data.local.entity.PulsaTransactionEntity
+import com.example.data.local.entity.ScheduleEntity
+import com.example.data.local.entity.TransactionEntity
+import com.example.data.preferences.UserPreferences
+import com.example.domain.usecase.BalanceSummary
+
+data class FinanceSnapshot(
+    val accounts: List<AccountEntity> = emptyList(),
+    val categories: List<CategoryEntity> = emptyList(),
+    val transactions: List<TransactionEntity> = emptyList(),
+    val pulsaTransactions: List<PulsaTransactionEntity> = emptyList(),
+    val debts: List<DebtEntity> = emptyList(),
+    val investments: List<InvestmentEntity> = emptyList(),
+    val balances: BalanceSummary = BalanceSummary()
+)
+
+data class LifeSnapshot(
+    val moods: List<MoodLogEntity> = emptyList(),
+    val latestMoodToday: MoodLogEntity? = null,
+    val activities: List<ActivityLogEntity> = emptyList(),
+    val schedules: List<ScheduleEntity> = emptyList(),
+    val upcomingSchedules: List<ScheduleEntity> = emptyList(),
+    val habits: List<HabitEntity> = emptyList(),
+    val habitLogs: List<HabitLogEntity> = emptyList(),
+    val journals: List<JournalEntryEntity> = emptyList()
+)
+
+data class MainUiState(
+    val finance: FinanceSnapshot = FinanceSnapshot(),
+    val life: LifeSnapshot = LifeSnapshot(),
+    val prefs: UserPreferences = UserPreferences(),
+    val isLoaded: Boolean = false
+)

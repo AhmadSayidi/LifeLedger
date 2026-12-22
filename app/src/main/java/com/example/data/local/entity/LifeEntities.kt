@@ -1,0 +1,109 @@
+package com.example.data.local.entity
+
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import com.example.core.model.RepeatRule
+import com.example.core.model.SchedulePriority
+
+@Entity(
+    tableName = "mood_logs",
+    indices = [Index("logDate"), Index("recordedAt")]
+)
+data class MoodLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val moodLevel: Int, // 1..5
+    val moodLabel: String,
+    val tags: String = "",
+    val note: String = "",
+    val logDate: String, // YYYY-MM-DD
+    val recordedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "activity_logs",
+    indices = [Index("logDate"), Index("startedAt")]
+)
+data class ActivityLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val category: String,
+    val durationMinutes: Int,
+    val energyLevel: Int? = null,
+    val note: String = "",
+    val logDate: String, // YYYY-MM-DD
+    val startedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "schedules",
+    indices = [Index("startTime"), Index("isCompleted")]
+)
+data class ScheduleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val description: String = "",
+    val startTime: Long,
+    val endTime: Long? = null,
+    val reminderMinutesBefore: Int? = 30,
+    val priority: SchedulePriority = SchedulePriority.SEDANG,
+    val isCompleted: Boolean = false,
+    val repeatRule: RepeatRule = RepeatRule.NONE
+)
+
+@Entity(tableName = "habits")
+data class HabitEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val description: String = "",
+    val iconName: String = "calm",
+    val colorHex: String = "#3D6B57",
+    val targetPerWeek: Int = 7,
+    val reminderTime: String? = null, // HH:mm
+    val currentStreak: Int = 0,
+    val bestStreak: Int = 0,
+    val freezeCount: Int = 2,
+    val freezeUsedCount: Int = 0,
+    val isArchived: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "habit_logs",
+    foreignKeys = [
+        ForeignKey(
+            entity = HabitEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["habitId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["habitId", "logDate"], unique = true),
+        Index("logDate")
+    ]
+)
+data class HabitLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val habitId: Long,
+    val logDate: String, // YYYY-MM-DD
+    val completed: Boolean = true,
+    val isFrozen: Boolean = false,
+    val completedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "journal_entries",
+    indices = [Index(value = ["entryDate"], unique = true)]
+)
+data class JournalEntryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val entryDate: String, // YYYY-MM-DD
+    val title: String,
+    val content: String,
+    val gratitudeNote: String = "",
+    val moodLevel: Int? = null,
+    val tags: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
+)

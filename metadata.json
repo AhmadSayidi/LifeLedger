@@ -1,0 +1,6 @@
+{
+  "name": "LifeLedger",
+  "description": "Aplikasi Daily Life & Money Tracker pribadi offline-first dengan Room Database, tema Hijau Sage, Bisnis Pulsa, Habit, dan Jurnal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

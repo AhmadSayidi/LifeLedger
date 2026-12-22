@@ -1,0 +1,590 @@
+package com.example.ui.activity
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.LocalFireDepartment
+import androidx.compose.material.icons.outlined.Mood
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.core.util.IconColorCatalog
+import com.example.core.util.formatDateTime
+import com.example.core.util.moodEmojiAndLabel
+import com.example.core.util.shiftIsoDate
+import com.example.core.util.todayIsoDate
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.IconCircleBadge
+import com.example.ui.components.LedgerCard
+import com.example.ui.components.SectionHeader
+import com.example.ui.components.StatusPill
+import com.example.ui.state.MainUiState
+import com.example.ui.theme.LocalSemanticColors
+
+@Composable
+fun ActivityScreen(
+    state: MainUiState,
+    selectedTab: Int,
+    onSelectTab: (Int) -> Unit,
+    onAddMoodQuick: (Int) -> Unit,
+    onDeleteMood: (Long) -> Unit,
+    onDeleteActivity: (Long) -> Unit,
+    onToggleSchedule: (Long, Boolean) -> Unit,
+    onDeleteSchedule: (Long) -> Unit,
+    onToggleHabitForDate: (Long, String) -> Unit,
+    onToggleFreezeForDate: (Long, String) -> Unit,
+    onAddFreezeToken: (Long) -> Unit,
+    onDeleteHabit: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tabs = listOf("Mood", "Log Aktivitas", "Jadwal", "Kebiasaan")
+    val today = todayIsoDate()
+    val completedTodayHabitIds = state.life.habitLogs
+        .filter { it.logDate == today && it.completed }
+        .map { it.habitId }
+        .toSet()
+
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 680.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = "Aktivitas",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Mood harian, aktivitas, jadwal & streak kebiasaan",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            ScrollableTabRow(
+                selectedTabIndex = selectedTab,
+                edgePadding = 16.dp,
+                containerColor = MaterialTheme.colorScheme.background,
+                contentColor = MaterialTheme.colorScheme.primary
+            ) {
+                tabs.forEachIndexed { index, label ->
+                    Tab(
+                        selected = selectedTab == index,
+                        onClick = { onSelectTab(index) },
+                        modifier = Modifier.testTag("activity_tab_$index"),
+                        text = { Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                    )
+                }
+            }
+
+            when (selectedTab) {
+                0 -> MoodTabContent(state, onAddMoodQuick, onDeleteMood)
+                1 -> ActivityLogTabContent(state, onDeleteActivity)
+                2 -> ScheduleTabContent(state, onToggleSchedule, onDeleteSchedule)
+                3 -> HabitTabContent(
+                    state = state,
+                    completedTodayIds = completedTodayHabitIds,
+                    onToggleHabitForDate = onToggleHabitForDate,
+                    onToggleFreezeForDate = onToggleFreezeForDate,
+                    onAddFreezeToken = onAddFreezeToken,
+                    onDeleteHabit = onDeleteHabit
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoodTabContent(
+    state: MainUiState,
+    onAddMoodQuick: (Int) -> Unit,
+    onDeleteMood: (Long) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            LedgerCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
+                Text(
+                    text = "Bagaimana perasaanmu sekarang?",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    (1..5).forEach { level ->
+                        val (emoji, label) = moodEmojiAndLabel(level)
+                        Surface(
+                            onClick = { onAddMoodQuick(level) },
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 3.dp)
+                                .testTag("quick_mood_$level")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(emoji, style = MaterialTheme.typography.titleLarge)
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item { SectionHeader(title = "Riwayat Mood") }
+        if (state.life.moods.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    icon = Icons.Outlined.Mood,
+                    title = "Belum ada catatan mood",
+                    subtitle = "Pilih salah satu emoji di atas untuk mulai mencatat."
+                )
+            }
+        } else {
+            items(state.life.moods, key = { "mood_${it.id}" }) { mood ->
+                val (emoji, label) = moodEmojiAndLabel(mood.moodLevel)
+                LedgerCard(contentPadding = PaddingValues(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(emoji, style = MaterialTheme.typography.headlineSmall)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(label, style = MaterialTheme.typography.titleSmall)
+                            if (mood.note.isNotBlank()) {
+                                Text(
+                                    text = mood.note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = formatDateTime(mood.recordedAt),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { onDeleteMood(mood.id) }) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus mood", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityLogTabContent(
+    state: MainUiState,
+    onDeleteActivity: (Long) -> Unit
+) {
+    val totalMinutes = state.life.activities.filter { it.logDate == todayIsoDate() }.sumOf { it.durationMinutes }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            LedgerCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
+                Text("Total Durasi Hari Ini", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "$totalMinutes menit tercatat",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+        }
+        item { SectionHeader(title = "Daftar Log Aktivitas") }
+        if (state.life.activities.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    icon = Icons.Outlined.History,
+                    title = "Belum ada aktivitas",
+                    subtitle = "Tambahkan aktivitas harian lewat tombol + Quick Add."
+                )
+            }
+        } else {
+            items(state.life.activities, key = { "act_${it.id}" }) { item ->
+                LedgerCard(contentPadding = PaddingValues(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.title, style = MaterialTheme.typography.titleSmall)
+                            Spacer(Modifier.height(2.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                StatusPill(
+                                    text = item.category,
+                                    textColor = MaterialTheme.colorScheme.primary,
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer
+                                )
+                                Text(
+                                    text = "${item.durationMinutes} mnt",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (item.note.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = item.note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        IconButton(onClick = { onDeleteActivity(item.id) }) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus aktivitas", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScheduleTabContent(
+    state: MainUiState,
+    onToggleSchedule: (Long, Boolean) -> Unit,
+    onDeleteSchedule: (Long) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item { SectionHeader(title = "Semua Jadwal (${state.life.schedules.size})") }
+        if (state.life.schedules.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    icon = Icons.Outlined.CalendarToday,
+                    title = "Jadwal kosong",
+                    subtitle = "Tambahkan pengingat atau agenda lewat tombol +."
+                )
+            }
+        } else {
+            items(state.life.schedules, key = { "sch_${it.id}" }) { sch ->
+                LedgerCard(contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { onToggleSchedule(sch.id, !sch.isCompleted) }) {
+                            Icon(
+                                imageVector = if (sch.isCompleted) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                contentDescription = "Ubah status selesai",
+                                tint = if (sch.isCompleted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = sch.title,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    textDecoration = if (sch.isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                                ),
+                                color = if (sch.isCompleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = formatDateTime(sch.startTime),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (sch.description.isNotBlank()) {
+                                Text(
+                                    text = sch.description,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        StatusPill(
+                            text = sch.priority.label,
+                            textColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer
+                        )
+                        IconButton(onClick = { onDeleteSchedule(sch.id) }) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus jadwal", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HabitTabContent(
+    state: MainUiState,
+    completedTodayIds: Set<Long>,
+    onToggleHabitForDate: (Long, String) -> Unit,
+    onToggleFreezeForDate: (Long, String) -> Unit,
+    onAddFreezeToken: (Long) -> Unit,
+    onDeleteHabit: (Long) -> Unit
+) {
+    val semantic = LocalSemanticColors.current
+    val today = todayIsoDate()
+    val yesterday = shiftIsoDate(today, -1)
+    val last7Dates = (6 downTo 0).map { shiftIsoDate(today, -it) }
+    val totalStreak = state.life.habits.sumOf { it.currentStreak }
+    val totalFreezes = state.life.habits.sumOf { it.freezeCount }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Duolingo-style Streak & Freeze Summary Banner
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                LedgerCard(containerColor = semantic.businessContainer, modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(
+                            Icons.Outlined.LocalFireDepartment,
+                            contentDescription = null,
+                            tint = semantic.business,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text("Total Streak", style = MaterialTheme.typography.labelMedium, color = semantic.business)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "$totalStreak hari",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                }
+                LedgerCard(containerColor = semantic.transferContainer, modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(
+                            Icons.Outlined.AcUnit,
+                            contentDescription = null,
+                            tint = semantic.transfer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text("Streak Freeze", style = MaterialTheme.typography.labelMedium, color = semantic.transfer)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "$totalFreezes token",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        // Monthly Calendar Heatmap
+        item {
+            HabitMonthlyHeatmapCard(
+                habits = state.life.habits,
+                logs = state.life.habitLogs,
+                onToggleHabitForDate = onToggleHabitForDate,
+                onToggleFreezeForDate = onToggleFreezeForDate
+            )
+        }
+
+        item { SectionHeader(title = "Daftar Kebiasaan (${state.life.habits.size})") }
+        if (state.life.habits.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    icon = Icons.Outlined.Repeat,
+                    title = "Belum ada kebiasaan",
+                    subtitle = "Mulai kebiasaan kecil untuk membangun streak positif."
+                )
+            }
+        } else {
+            items(state.life.habits, key = { "hab_${it.id}" }) { habit ->
+                val doneToday = habit.id in completedTodayIds
+                val yesterdayLog = state.life.habitLogs.firstOrNull { it.habitId == habit.id && it.logDate == yesterday }
+                val yesterdayMissed = yesterdayLog == null
+                val yesterdayFrozen = yesterdayLog?.isFrozen == true && !yesterdayLog.completed
+                val accent = IconColorCatalog.resolveColor(habit.colorHex)
+
+                LedgerCard(contentPadding = PaddingValues(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconCircleBadge(
+                            icon = IconColorCatalog.resolveIcon(habit.iconName),
+                            tint = accent,
+                            containerColor = accent.copy(alpha = 0.14f)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(habit.name, style = MaterialTheme.typography.titleSmall)
+                            if (habit.description.isNotBlank()) {
+                                Text(
+                                    text = habit.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { onToggleHabitForDate(habit.id, today) },
+                            modifier = Modifier.testTag("habit_toggle_${habit.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (doneToday) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                contentDescription = if (doneToday) "Batalkan selesai hari ini" else "Tandai selesai hari ini",
+                                tint = if (doneToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                        IconButton(onClick = { onDeleteHabit(habit.id) }) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus kebiasaan", modifier = Modifier.size(18.dp))
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = if (habit.currentStreak > 0) semantic.businessContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.LocalFireDepartment,
+                                        contentDescription = null,
+                                        tint = if (habit.currentStreak > 0) semantic.business else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "${habit.currentStreak} hari",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (habit.currentStreak > 0) semantic.business else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            StatusPill(
+                                text = "Best ${habit.bestStreak}",
+                                textColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer
+                            )
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = semantic.transferContainer
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Outlined.AcUnit, contentDescription = null, tint = semantic.transfer, modifier = Modifier.size(13.dp))
+                                    Text(
+                                        text = "${habit.freezeCount}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = semantic.transfer
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        HabitWeekStrip(habitId = habit.id, logs = state.life.habitLogs, datesLast7 = last7Dates)
+                        TextButton(
+                            onClick = { onAddFreezeToken(habit.id) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Text("+ Freeze", style = MaterialTheme.typography.labelSmall, color = semantic.transfer)
+                        }
+                    }
+
+                    if (yesterdayMissed && habit.freezeCount > 0) {
+                        Spacer(Modifier.height(6.dp))
+                        FilledTonalButton(
+                            onClick = { onToggleFreezeForDate(habit.id, yesterday) },
+                            modifier = Modifier.fillMaxWidth().testTag("habit_protect_yesterday_${habit.id}")
+                        ) {
+                            Icon(Icons.Outlined.AcUnit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Lindungi Kemarin dengan Streak Freeze")
+                        }
+                    } else if (yesterdayFrozen) {
+                        Spacer(Modifier.height(4.dp))
+                        OutlinedButton(
+                            onClick = { onToggleFreezeForDate(habit.id, yesterday) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.AcUnit, contentDescription = null, tint = semantic.transfer, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Kemarin Dilindungi Freeze (Ketuk untuk batal)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
