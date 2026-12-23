@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Balance
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
@@ -447,6 +449,16 @@ fun ManageCategoriesScreen(
         }
         var iconKey by remember(editing) { mutableStateOf(editing?.iconName ?: "category") }
         var colorHex by remember(editing) { mutableStateOf(editing?.colorHex ?: "#557A67") }
+        var userPickedIcon by remember(editing) { mutableStateOf(editing != null) }
+        var userPickedColor by remember(editing) { mutableStateOf(editing != null) }
+        val suggestion = remember(name) { IconColorCatalog.suggestForCategoryName(name) }
+
+        val effectiveIconKey = if (!userPickedIcon && suggestion.icons.isNotEmpty()) {
+            suggestion.icons.first().key
+        } else iconKey
+        val effectiveColorHex = if (!userPickedColor && suggestion.colorHex != null) {
+            suggestion.colorHex
+        } else colorHex
 
         AlertDialog(
             onDismissRequest = { showDialog = false },
@@ -456,15 +468,49 @@ fun ManageCategoriesScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama kategori") }, singleLine = true)
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Nama kategori") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("category_name_input")
+                    )
                     Text("Jenis Kategori", style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         CategoryKind.entries.forEach { k ->
                             FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k.label) })
                         }
                     }
-                    ColorPickerRow(selectedHex = colorHex, onSelect = { colorHex = it })
-                    IconPickerRow(selectedKey = iconKey, onSelect = { iconKey = it })
+                    if (suggestion.icons.isNotEmpty() || suggestion.colorHex != null) {
+                        CategorySuggestionRow(
+                            suggestedIcons = suggestion.icons,
+                            suggestedColorHex = suggestion.colorHex,
+                            selectedIconKey = effectiveIconKey,
+                            selectedColorHex = effectiveColorHex,
+                            onPickIcon = {
+                                iconKey = it
+                                userPickedIcon = true
+                            },
+                            onPickColor = {
+                                colorHex = it
+                                userPickedColor = true
+                            }
+                        )
+                    }
+                    ColorPickerRow(
+                        selectedHex = effectiveColorHex,
+                        onSelect = {
+                            colorHex = it
+                            userPickedColor = true
+                        }
+                    )
+                    IconPickerRow(
+                        selectedKey = effectiveIconKey,
+                        onSelect = {
+                            iconKey = it
+                            userPickedIcon = true
+                        }
+                    )
                 }
             },
             confirmButton = {
@@ -474,8 +520,8 @@ fun ManageCategoriesScreen(
                             id = editing?.id ?: 0L,
                             name = name,
                             kind = kind,
-                            iconName = iconKey,
-                            colorHex = colorHex
+                            iconName = effectiveIconKey,
+                            colorHex = effectiveColorHex
                         )
                         showDialog = false
                     },
@@ -534,36 +580,141 @@ private fun ColorPickerRow(selectedHex: String, onSelect: (String) -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun IconPickerRow(selectedKey: String, onSelect: (String) -> Unit) {
-    Column {
-        Text("Ikon (${IconColorCatalog.icons.size} pilihan)", style = MaterialTheme.typography.labelMedium)
-        Spacer(Modifier.height(4.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            IconColorCatalog.icons.forEach { opt ->
-                val selected = opt.key == selectedKey
+private fun CategorySuggestionRow(
+    suggestedIcons: List<com.example.core.util.IconOption>,
+    suggestedColorHex: String?,
+    selectedIconKey: String,
+    selectedColorHex: String,
+    onPickIcon: (String) -> Unit,
+    onPickColor: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(
+                imageVector = Icons.Outlined.AutoAwesome,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text("Saran untukmu:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
+        ) {
+            suggestedIcons.forEach { opt ->
+                val selected = opt.key == selectedIconKey
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .size(36.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
                         .background(
                             if (selected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainerHigh
+                            else MaterialTheme.colorScheme.surface
                         )
                         .border(
-                            width = if (selected) 2.dp else 0.dp,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            width = if (selected) 2.dp else 1.dp,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                             shape = CircleShape
                         )
-                        .clickable { onSelect(opt.key) },
+                        .clickable { onPickIcon(opt.key) },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = opt.icon,
-                        contentDescription = opt.label,
+                        contentDescription = "Pilih saran ${opt.label}",
                         tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(20.dp)
                     )
+                }
+            }
+            if (suggestedColorHex != null) {
+                val colOpt = IconColorCatalog.colors.firstOrNull { it.hex.equals(suggestedColorHex, ignoreCase = true) }
+                if (colOpt != null) {
+                    val isColSelected = selectedColorHex.equals(colOpt.hex, ignoreCase = true)
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(colOpt.color)
+                            .border(
+                                width = if (isColSelected) 3.dp else 1.dp,
+                                color = if (isColSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
+                                shape = CircleShape
+                            )
+                            .clickable { onPickColor(colOpt.hex) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun IconPickerRow(selectedKey: String, onSelect: (String) -> Unit) {
+    val grouped = remember { IconColorCatalog.icons.groupBy { it.group } }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Ikon (${IconColorCatalog.icons.size} pilihan)", style = MaterialTheme.typography.labelMedium)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 220.dp)
+                .clip(MaterialTheme.shapes.medium)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .verticalScroll(rememberScrollState())
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            grouped.forEach { (groupName, groupIcons) ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = groupName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        groupIcons.forEach { opt ->
+                            val selected = opt.key == selectedKey
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (selected) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceContainerHigh
+                                    )
+                                    .border(
+                                        width = if (selected) 2.dp else 0.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        shape = CircleShape
+                                    )
+                                    .clickable { onSelect(opt.key) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = opt.icon,
+                                    contentDescription = opt.label,
+                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

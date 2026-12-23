@@ -14,6 +14,7 @@ import com.example.data.local.entity.DebtEntity
 import com.example.data.local.entity.InvestmentEntity
 import com.example.data.local.entity.PulsaTransactionEntity
 import com.example.data.local.entity.TransactionEntity
+import com.example.data.local.entity.TransferPresetEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -156,6 +157,9 @@ interface DebtDao {
     @Query("SELECT * FROM debts ORDER BY id DESC")
     suspend fun getAllOnce(): List<DebtEntity>
 
+    @Query("SELECT * FROM debts WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): DebtEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(debt: DebtEntity): Long
 
@@ -216,3 +220,22 @@ interface InvestmentDao {
     @Query("DELETE FROM investments")
     suspend fun deleteAll()
 }
+
+@Dao
+interface TransferPresetDao {
+    @Query("SELECT * FROM transfer_presets ORDER BY sortOrder ASC, id ASC")
+    fun observeAll(): Flow<List<TransferPresetEntity>>
+
+    @Query("SELECT COUNT(*) FROM transfer_presets")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(preset: TransferPresetEntity): Long
+
+    @Update
+    suspend fun update(preset: TransferPresetEntity)
+
+    @Query("DELETE FROM transfer_presets WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+

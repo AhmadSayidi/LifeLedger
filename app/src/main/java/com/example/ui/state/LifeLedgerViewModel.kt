@@ -50,7 +50,14 @@ import com.example.data.local.entity.RecurringBillEntity
 import com.example.data.local.entity.SavingGoalEntity
 import com.example.data.local.entity.ScheduleEntity
 import com.example.data.local.entity.TransactionEntity
+import com.example.data.local.entity.TransferPresetEntity
+import com.example.data.local.entity.GamificationEventEntity
+import com.example.data.local.entity.GamificationProfileEntity
+import com.example.data.social.SocialUiState
+import com.example.data.social.friendlyFirestoreMessage
 import com.example.domain.usecase.BalanceCalculator
+import com.example.domain.usecase.GamificationEngine
+import com.example.domain.usecase.RewardShopItem
 import com.example.notification.HabitAlarmScheduler
 import com.example.notification.ScheduleReminderScheduler
 import com.example.security.PinHasher
@@ -58,9 +65,15 @@ import com.example.widget.WidgetUpdater
 import com.example.worker.AutoBackupScheduler
 import com.example.worker.DailySummaryScheduler
 import com.example.worker.RecurringBillReminderScheduler
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestoreException
 import java.io.File
 import kotlin.math.roundToLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -68,8 +81,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -85,6 +101,16 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
 
     private val _showPulsaPriceReview = MutableStateFlow(false)
     val showPulsaPriceReview: StateFlow<Boolean> = _showPulsaPriceReview.asStateFlow()
+
+    private val socialRepo by lazy { container.socialRepository }
+
+    private val _socialState = MutableStateFlow(SocialUiState())
+    val socialState: StateFlow<SocialUiState> = _socialState.asStateFlow()
+
+    private var friendsObserveJob: Job? = null
+    private var lastSyncedStatsSignature: String = ""
+    private var authStateListener: FirebaseAuth.AuthStateListener? = null
+    private var activeAuth: FirebaseAuth? = null
 
     private val financeFlow = combine(
         repo.activeAccounts,
@@ -151,7 +177,8 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         repo.allCategoryBudgets,
         repo.allRecurringBills,
         repo.allPulsaCostHistory,
-        repo.pendingNotificationDrafts
+        repo.pendingNotificationDrafts,
+        repo.allTransferPresets
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         Phase5Bundle(
@@ -160,7 +187,18 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             categoryBudgets = values[2] as List<CategoryBudgetEntity>,
             recurringBills = values[3] as List<RecurringBillEntity>,
             pulsaCostHistory = values[4] as List<PulsaCostHistoryEntity>,
-            notificationDrafts = values[5] as List<NotificationTxDraftEntity>
+            notificationDrafts = values[5] as List<NotificationTxDraftEntity>,
+            transferPresets = values[6] as List<TransferPresetEntity>
+        )
+    }
+
+    private val gamificationFlow = combine(
+        repo.gamificationProfile,
+        repo.allGamificationEvents
+    ) { profile, events ->
+        GamificationSnapshot(
+            profile = profile ?: GamificationProfileEntity(),
+            events = events
         )
     }
 
@@ -168,8 +206,9 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         financeFlow,
         lifeFlow,
         phase5Flow,
+        gamificationFlow,
         prefsStore.preferences
-    ) { finance, life, p5, prefs ->
+    ) { finance, life, p5, gamification, prefs ->
         MainUiState(
             finance = finance.copy(
                 customerNotes = p5.customerNotes,
@@ -177,9 +216,11 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                 categoryBudgets = p5.categoryBudgets,
                 recurringBills = p5.recurringBills,
                 pulsaCostHistory = p5.pulsaCostHistory,
-                notificationDrafts = p5.notificationDrafts
+                notificationDrafts = p5.notificationDrafts,
+                transferPresets = p5.transferPresets
             ),
             life = life,
+            gamification = gamification,
             prefs = prefs,
             isLoaded = true
         )
@@ -195,7 +236,8 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         val categoryBudgets: List<CategoryBudgetEntity>,
         val recurringBills: List<RecurringBillEntity>,
         val pulsaCostHistory: List<PulsaCostHistoryEntity>,
-        val notificationDrafts: List<NotificationTxDraftEntity>
+        val notificationDrafts: List<NotificationTxDraftEntity>,
+        val transferPresets: List<TransferPresetEntity>
     )
 
     // --- Preferences ---
@@ -768,6 +810,55 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         _toastMessage.emit("Transaksi dihapus & saldo dihitung ulang.")
     }
 
+    // --- Preset Transfer ---
+    fun saveTransferPreset(preset: TransferPresetEntity) = viewModelScope.launch {
+        repo.saveTransferPreset(preset)
+        _toastMessage.emit(
+            if (preset.id == 0L) "Preset transfer ditambahkan."
+            else "Preset transfer diperbarui."
+        )
+    }
+
+    fun deleteTransferPreset(id: Long) = viewModelScope.launch {
+        repo.deleteTransferPreset(id)
+        _toastMessage.emit("Preset transfer dihapus.")
+    }
+
+    // --- Gamifikasi Offline ---
+    fun openDailyChest() = viewModelScope.launch {
+        val msg = repo.openDailyChest()
+        _toastMessage.emit(msg)
+    }
+
+    fun buyStreakFreeze() = viewModelScope.launch {
+        repo.buyStreakFreeze()
+            .onSuccess { _toastMessage.emit(it) }
+            .onFailure { _toastMessage.emit(it.message ?: "Gagal membeli Streak Freeze.") }
+    }
+
+    fun purchaseOrEquipReward(item: RewardShopItem) = viewModelScope.launch {
+        when (item.category) {
+            "CONSUMABLE" -> buyStreakFreeze()
+            "THEME" -> {
+                repo.unlockOrEquipCosmetic(item.id, item.costCoins, isFrame = false)
+                    .onSuccess { msg ->
+                        item.accentPalette?.let { prefsStore.setAccentPalette(it) }
+                        _toastMessage.emit(if (item.accentPalette != null) "Tema ${item.accentPalette.label} aktif!" else msg)
+                    }
+                    .onFailure { _toastMessage.emit(it.message ?: "Koin belum cukup.") }
+            }
+            "FRAME" -> {
+                repo.unlockOrEquipCosmetic(item.id, item.costCoins, isFrame = true)
+                    .onSuccess { _toastMessage.emit(it) }
+                    .onFailure { _toastMessage.emit(it.message ?: "Koin belum cukup.") }
+            }
+        }
+    }
+
+    fun dismissFreezeBanner() = viewModelScope.launch {
+        repo.dismissFreezeBanner()
+    }
+
     // --- Pulsa ---
     fun savePulsa(
         externalId: String,
@@ -780,7 +871,10 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         costPrice: Long?,
         paymentMethod: String,
         status: String,
-        accountId: Long?
+        accountId: Long?,
+        buyerName: String = "",
+        paymentStatus: String = "LUNAS",
+        receiveAccountId: Long? = null
     ) = viewModelScope.launch {
         val now = System.currentTimeMillis()
         repo.savePulsaTransaction(
@@ -798,10 +892,20 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                 rawDateText = formatDateTime(now),
                 status = status,
                 accountId = accountId,
-                source = PulsaSource.MANUAL
+                source = PulsaSource.MANUAL,
+                buyerName = buyerName.trim(),
+                paymentStatus = paymentStatus,
+                receiveAccountId = if (paymentStatus.equals("KASBON", ignoreCase = true)) null else receiveAccountId
             )
         )
-        _toastMessage.emit("Transaksi pulsa tersimpan.")
+        WidgetUpdater.refreshAll(container.appContext)
+        _toastMessage.emit(
+            if (paymentStatus.equals("KASBON", ignoreCase = true) && status.equals("Sukses", ignoreCase = true)) {
+                "Transaksi pulsa tersimpan & masuk Piutang (Kasbon)."
+            } else {
+                "Transaksi pulsa tersimpan & saldo tersinkron."
+            }
+        )
     }
 
     fun updatePulsaDetail(updated: PulsaTransactionEntity, refundAccountId: Long?) = viewModelScope.launch {
@@ -813,7 +917,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     fun deletePulsa(id: Long) = viewModelScope.launch {
         repo.deletePulsaTransaction(id)
         WidgetUpdater.refreshAll(container.appContext)
-        _toastMessage.emit("Transaksi pulsa dihapus.")
+        _toastMessage.emit("Transaksi pulsa dihapus & saldo disesuaikan.")
     }
 
     // --- Debts ---
@@ -1240,6 +1344,227 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
 
     fun markTooltipSeen(tabKey: String) = viewModelScope.launch {
         prefsStore.markTooltipSeen(tabKey)
+    }
+
+    // --- Hybrid Social & Leaderboard (Non-financial only) ---
+    init {
+        try {
+            val fbAuth = Firebase.auth
+            activeAuth = fbAuth
+            val listener = FirebaseAuth.AuthStateListener { auth ->
+                val user = auth.currentUser
+                if (user == null) {
+                    detachFriendsListener()
+                    lastSyncedStatsSignature = ""
+                    _socialState.value = SocialUiState()
+                } else {
+                    val prevUid = _socialState.value.uid
+                    _socialState.update {
+                        it.copy(
+                            isSignedIn = true,
+                            uid = user.uid,
+                            email = user.email.orEmpty(),
+                            displayName = it.displayName.ifBlank { user.displayName.orEmpty() },
+                            errorMessage = null
+                        )
+                    }
+                    if (prevUid != user.uid) {
+                        attachFriendsListener(user.uid)
+                        syncSocialProfileAndStats()
+                    }
+                }
+            }
+            authStateListener = listener
+            fbAuth.addAuthStateListener(listener)
+        } catch (_: Exception) {
+            // Safe fallback when Firebase isn't initialized in JVM unit tests
+        }
+
+        // Auto-sync XP/level/streak to Firestore ONLY when signed in & friendCode exists
+        viewModelScope.launch {
+            gamificationFlow
+                .distinctUntilChanged()
+                .collect { snap ->
+                    val social = _socialState.value
+                    if (!social.isSignedIn || social.friendCode.isBlank()) return@collect
+                    val level = GamificationEngine.computeLevelProgress(snap.profile.totalXp).level
+                    val weeklyXp = GamificationEngine.computePersonalBest(snap.profile, snap.events).xpThisWeek
+                    val sig = "${social.uid}|$level|${snap.profile.totalXp}|$weeklyXp|${snap.profile.currentAppStreak}"
+                    if (sig == lastSyncedStatsSignature) return@collect
+                    lastSyncedStatsSignature = sig
+                    val res = socialRepo.syncStats(
+                        friendCode = social.friendCode,
+                        displayName = social.displayName,
+                        level = level,
+                        totalXp = snap.profile.totalXp,
+                        weeklyXp = weeklyXp,
+                        currentStreak = snap.profile.currentAppStreak
+                    )
+                    res.onSuccess {
+                        _socialState.update {
+                            it.copy(lastSyncedAtMillis = System.currentTimeMillis(), errorMessage = null)
+                        }
+                    }.onFailure { err ->
+                        _socialState.update {
+                            it.copy(errorMessage = friendlyFirestoreMessage(err))
+                        }
+                    }
+                }
+        }
+    }
+
+    override fun onCleared() {
+        detachFriendsListener()
+        authStateListener?.let { listener ->
+            try {
+                activeAuth?.removeAuthStateListener(listener)
+            } catch (_: Exception) { }
+        }
+        super.onCleared()
+    }
+
+    private fun detachFriendsListener() {
+        friendsObserveJob?.cancel()
+        friendsObserveJob = null
+    }
+
+    private fun attachFriendsListener(uid: String) {
+        detachFriendsListener()
+        if (uid.isBlank()) return
+        friendsObserveJob = viewModelScope.launch {
+            socialRepo.observeFriends(uid)
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    _socialState.update {
+                        it.copy(errorMessage = friendlyFirestoreMessage(fsError ?: error))
+                    }
+                }
+                .collect { friends ->
+                    _socialState.update {
+                        it.copy(
+                            friends = friends,
+                            errorMessage = null
+                        )
+                    }
+                }
+        }
+    }
+
+    fun onSocialAuthSucceeded() {
+        val user = try {
+            Firebase.auth.currentUser
+        } catch (_: Exception) {
+            null
+        } ?: return
+        _socialState.update {
+            it.copy(
+                isSignedIn = true,
+                uid = user.uid,
+                email = user.email.orEmpty(),
+                displayName = user.displayName.orEmpty(),
+                errorMessage = null
+            )
+        }
+        attachFriendsListener(user.uid)
+        syncSocialProfileAndStats(showToastOnSuccess = true)
+    }
+
+    fun onSocialSignedOut() {
+        detachFriendsListener()
+        lastSyncedStatsSignature = ""
+        _socialState.value = SocialUiState()
+        viewModelScope.launch {
+            _toastMessage.emit("Berhasil keluar. Mode tamu offline tetap aktif.")
+        }
+    }
+
+    fun refreshSocialData() = syncSocialProfileAndStats(showToastOnSuccess = true, refreshFriendsToo = true)
+
+    private fun syncSocialProfileAndStats(
+        showToastOnSuccess: Boolean = false,
+        refreshFriendsToo: Boolean = true
+    ) = viewModelScope.launch {
+        if (!_socialState.value.isSignedIn) return@launch
+        _socialState.update { it.copy(isSyncing = true, errorMessage = null) }
+        val snap = uiState.value.gamification
+        val level = GamificationEngine.computeLevelProgress(snap.profile.totalXp).level
+        val weeklyXp = GamificationEngine.computePersonalBest(snap.profile, snap.events).xpThisWeek
+
+        val profileResult = socialRepo.ensureUserProfileAndSync(
+            level = level,
+            totalXp = snap.profile.totalXp,
+            weeklyXp = weeklyXp,
+            currentStreak = snap.profile.currentAppStreak
+        )
+
+        profileResult.onSuccess { profile ->
+            lastSyncedStatsSignature = "${profile.userId}|$level|${snap.profile.totalXp}|$weeklyXp|${snap.profile.currentAppStreak}"
+            _socialState.update {
+                it.copy(
+                    displayName = profile.displayName,
+                    friendCode = profile.friendCode,
+                    email = profile.email.orEmpty(),
+                    lastSyncedAtMillis = System.currentTimeMillis(),
+                    errorMessage = null
+                )
+            }
+            if (refreshFriendsToo && _socialState.value.friends.isNotEmpty()) {
+                socialRepo.refreshFriends(_socialState.value.friends)
+            }
+            if (showToastOnSuccess) {
+                _toastMessage.emit("Profil & XP berhasil disinkronkan (${profile.friendCode}).")
+            }
+        }.onFailure { err ->
+            val msg = friendlyFirestoreMessage(err)
+            _socialState.update { it.copy(errorMessage = msg) }
+            if (showToastOnSuccess) _toastMessage.emit(msg)
+        }
+        _socialState.update { it.copy(isSyncing = false) }
+    }
+
+    fun addFriendByCode(rawCode: String, onSuccess: () -> Unit = {}) = viewModelScope.launch {
+        _socialState.update { it.copy(isAddingFriend = true, errorMessage = null) }
+        val result = socialRepo.addFriendByCode(rawCode)
+        result.onSuccess { friend ->
+            onSuccess()
+            _toastMessage.emit("Berhasil berteman dengan ${friend.displayName} (${friend.friendCode})!")
+        }.onFailure { err ->
+            val msg = err.message?.takeIf { it.isNotBlank() && err !is FirebaseFirestoreException }
+                ?: friendlyFirestoreMessage(err)
+            _socialState.update { it.copy(errorMessage = msg) }
+            _toastMessage.emit(msg)
+        }
+        _socialState.update { it.copy(isAddingFriend = false) }
+    }
+
+    fun removeFriend(friendUid: String) = viewModelScope.launch {
+        socialRepo.removeFriend(friendUid)
+            .onSuccess { _toastMessage.emit("Teman dihapus dari leaderboard.") }
+            .onFailure { _toastMessage.emit(friendlyFirestoreMessage(it)) }
+    }
+
+    fun updateSocialDisplayName(newName: String) = viewModelScope.launch {
+        val social = _socialState.value
+        if (!social.isSignedIn || social.friendCode.isBlank()) return@launch
+        val snap = uiState.value.gamification
+        val level = GamificationEngine.computeLevelProgress(snap.profile.totalXp).level
+        val weeklyXp = GamificationEngine.computePersonalBest(snap.profile, snap.events).xpThisWeek
+        socialRepo.updateDisplayName(
+            friendCode = social.friendCode,
+            newName = newName,
+            level = level,
+            totalXp = snap.profile.totalXp,
+            weeklyXp = weeklyXp,
+            currentStreak = snap.profile.currentAppStreak
+        ).onSuccess { savedName ->
+            _socialState.update { it.copy(displayName = savedName, lastSyncedAtMillis = System.currentTimeMillis()) }
+            _toastMessage.emit("Nama tampilan diperbarui.")
+        }.onFailure { err ->
+            _toastMessage.emit(friendlyFirestoreMessage(err))
+        }
     }
 
     companion object {

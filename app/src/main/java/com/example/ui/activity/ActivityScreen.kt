@@ -71,6 +71,10 @@ import com.example.ui.components.IconCircleBadge
 import com.example.ui.components.LedgerCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
+import com.example.domain.usecase.GamificationEngine
+import com.example.ui.gamification.DailyMissionsPreviewCard
+import com.example.ui.gamification.GamificationMiniBanner
+import com.example.ui.gamification.StreakFreezeUsedBanner
 import com.example.ui.state.MainUiState
 import com.example.ui.theme.LocalSemanticColors
 import java.util.Calendar
@@ -94,6 +98,9 @@ fun ActivityScreen(
     onMarkVacationLeave: (String, String) -> Unit = { _, _ -> },
     onDeleteHabit: (Long) -> Unit,
     onDismissTip: () -> Unit = {},
+    onOpenGamification: () -> Unit = {},
+    onOpenDailyChest: () -> Unit = {},
+    onDismissFreezeBanner: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tabs = listOf("Mood", "Log Aktivitas", "Jadwal", "Kebiasaan")
@@ -126,6 +133,26 @@ fun ActivityScreen(
                 )
             }
 
+            val gProfile = state.gamification.profile
+            val showFreezeBanner = gProfile.lastFreezeUsedDate == today &&
+                gProfile.lastFreezeBannerDismissedDate != today
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StreakFreezeUsedBanner(
+                    visible = showFreezeBanner,
+                    streakCount = gProfile.currentAppStreak,
+                    onDismiss = onDismissFreezeBanner
+                )
+                GamificationMiniBanner(
+                    state = state,
+                    onClick = onOpenGamification
+                )
+            }
+
             ScrollableTabRow(
                 selectedTabIndex = selectedTab,
                 edgePadding = 16.dp,
@@ -152,7 +179,13 @@ fun ActivityScreen(
             )
 
             when (selectedTab) {
-                0 -> MoodTabContent(state, onAddMoodQuick, onDeleteMood)
+                0 -> MoodTabContent(
+                    state = state,
+                    onAddMoodQuick = onAddMoodQuick,
+                    onDeleteMood = onDeleteMood,
+                    onOpenGamification = onOpenGamification,
+                    onOpenDailyChest = onOpenDailyChest
+                )
                 1 -> ActivityLogTabContent(state, onDeleteActivity)
                 2 -> ScheduleTabContent(state, onToggleSchedule, onDeleteSchedule)
                 3 -> HabitTabContent(
@@ -176,9 +209,35 @@ fun ActivityScreen(
 private fun MoodTabContent(
     state: MainUiState,
     onAddMoodQuick: (Int) -> Unit,
-    onDeleteMood: (Long) -> Unit
+    onDeleteMood: (Long) -> Unit,
+    onOpenGamification: () -> Unit,
+    onOpenDailyChest: () -> Unit
 ) {
+    val today = todayIsoDate()
     val todayMood = state.life.latestMoodToday
+    val dailyMissions = remember(
+        today,
+        state.finance.transactions,
+        state.life.habits,
+        state.life.habitLogs,
+        state.life.journals,
+        state.life.moods,
+        state.finance.pulsaTransactions,
+        state.prefs.modulePulsaEnabled,
+        state.prefs.lockJournal
+    ) {
+        GamificationEngine.computeDailyMissions(
+            today = today,
+            transactions = state.finance.transactions,
+            habits = state.life.habits,
+            habitLogs = state.life.habitLogs,
+            journals = state.life.journals,
+            moods = state.life.moods,
+            pulsaTransactions = state.finance.pulsaTransactions,
+            modulePulsaEnabled = state.prefs.modulePulsaEnabled,
+            journalLocked = state.prefs.lockJournal
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -250,6 +309,15 @@ private fun MoodTabContent(
                     }
                 }
             }
+        }
+
+        item {
+            DailyMissionsPreviewCard(
+                missions = dailyMissions,
+                chestOpenedToday = state.gamification.profile.lastChestOpenedDate == today,
+                onOpenChest = onOpenDailyChest,
+                onOpenGamification = onOpenGamification
+            )
         }
 
         item {

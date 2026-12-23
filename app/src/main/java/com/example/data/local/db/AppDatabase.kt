@@ -12,6 +12,7 @@ import com.example.data.local.dao.CategoryDao
 import com.example.data.local.dao.CustomerNoteDao
 import com.example.data.local.dao.DebtDao
 import com.example.data.local.dao.DebtPaymentDao
+import com.example.data.local.dao.GamificationDao
 import com.example.data.local.dao.HabitDao
 import com.example.data.local.dao.InvestmentDao
 import com.example.data.local.dao.JournalDao
@@ -23,6 +24,7 @@ import com.example.data.local.dao.RecurringBillDao
 import com.example.data.local.dao.SavingGoalDao
 import com.example.data.local.dao.ScheduleDao
 import com.example.data.local.dao.TransactionDao
+import com.example.data.local.dao.TransferPresetDao
 import com.example.data.local.entity.AccountEntity
 import com.example.data.local.entity.ActivityLogEntity
 import com.example.data.local.entity.CategoryBudgetEntity
@@ -30,6 +32,8 @@ import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.CustomerNoteEntity
 import com.example.data.local.entity.DebtEntity
 import com.example.data.local.entity.DebtPaymentEntity
+import com.example.data.local.entity.GamificationEventEntity
+import com.example.data.local.entity.GamificationProfileEntity
 import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.HabitLogEntity
 import com.example.data.local.entity.InvestmentEntity
@@ -42,6 +46,7 @@ import com.example.data.local.entity.RecurringBillEntity
 import com.example.data.local.entity.SavingGoalEntity
 import com.example.data.local.entity.ScheduleEntity
 import com.example.data.local.entity.TransactionEntity
+import com.example.data.local.entity.TransferPresetEntity
 
 @Database(
     entities = [
@@ -63,9 +68,12 @@ import com.example.data.local.entity.TransactionEntity
         CategoryBudgetEntity::class,
         RecurringBillEntity::class,
         PulsaCostHistoryEntity::class,
-        NotificationTxDraftEntity::class
+        NotificationTxDraftEntity::class,
+        TransferPresetEntity::class,
+        GamificationProfileEntity::class,
+        GamificationEventEntity::class
     ],
-    version = 8,
+    version = 10,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -88,6 +96,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun recurringBillDao(): RecurringBillDao
     abstract fun pulsaCostHistoryDao(): PulsaCostHistoryDao
     abstract fun notificationTxDraftDao(): NotificationTxDraftDao
+    abstract fun transferPresetDao(): TransferPresetDao
+    abstract fun gamificationDao(): GamificationDao
 
     companion object {
         const val DB_NAME = "lifeledger.db"
@@ -276,6 +286,75 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_8_9 = object : androidx.room.migration.Migration(8, 9) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE pulsa_transactions ADD COLUMN buyerName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE pulsa_transactions ADD COLUMN paymentStatus TEXT NOT NULL DEFAULT 'LUNAS'")
+                db.execSQL("ALTER TABLE pulsa_transactions ADD COLUMN receiveAccountId INTEGER")
+                db.execSQL("ALTER TABLE pulsa_transactions ADD COLUMN modalTransactionId INTEGER")
+                db.execSQL("ALTER TABLE pulsa_transactions ADD COLUMN incomeTransactionId INTEGER")
+                db.execSQL("ALTER TABLE pulsa_transactions ADD COLUMN linkedDebtId INTEGER")
+                db.execSQL("ALTER TABLE debts ADD COLUMN linkedPulsaId INTEGER")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `transfer_presets` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `transferLabel` TEXT NOT NULL,
+                        `fromAccountId` INTEGER,
+                        `toAccountId` INTEGER,
+                        `adminFeeType` TEXT NOT NULL,
+                        `adminFeeValue` REAL NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_9_10 = object : androidx.room.migration.Migration(9, 10) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `gamification_profile` (
+                        `id` INTEGER PRIMARY KEY NOT NULL,
+                        `totalXp` INTEGER NOT NULL,
+                        `coins` INTEGER NOT NULL,
+                        `streakFreezes` INTEGER NOT NULL,
+                        `freezeChestProgress` INTEGER NOT NULL,
+                        `currentAppStreak` INTEGER NOT NULL,
+                        `bestAppStreak` INTEGER NOT NULL,
+                        `lastActiveDate` TEXT NOT NULL,
+                        `bestMonthlyXp` INTEGER NOT NULL,
+                        `bestMonthlyKey` TEXT NOT NULL,
+                        `unlockedCosmeticsCsv` TEXT NOT NULL,
+                        `equippedFrame` TEXT NOT NULL,
+                        `lastChestOpenedDate` TEXT NOT NULL,
+                        `lastFreezeUsedDate` TEXT NOT NULL,
+                        `lastFreezeBannerDismissedDate` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `gamification_events` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `eventDate` TEXT NOT NULL,
+                        `eventType` TEXT NOT NULL,
+                        `xpAwarded` INTEGER NOT NULL,
+                        `coinsAwarded` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_gamification_events_eventDate` ON `gamification_events` (`eventDate`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_gamification_events_eventType` ON `gamification_events` (`eventType`)")
+            }
+        }
+
         fun build(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -289,7 +368,9 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_4_5,
                     MIGRATION_5_6,
                     MIGRATION_6_7,
-                    MIGRATION_7_8
+                    MIGRATION_7_8,
+                    MIGRATION_8_9,
+                    MIGRATION_9_10
                 )
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()

@@ -78,7 +78,9 @@ enum class AccentPalette(val label: String, val swatchHex: Long) {
     EMERALD("Hijau Emerald", 0xFF3D6B57),
     VIOLET("Ungu Violet", 0xFF6B4EA0),
     OCEAN("Biru Laut", 0xFF28668F),
-    MONOCHROME("Monokrom", 0xFF3F454A)
+    MONOCHROME("Monokrom", 0xFF3F454A),
+    AMETHYST("Ametis", 0xFF8A3FA8),
+    GOLD("Emas", 0xFFB07D2B)
 }
 
 enum class FontScaleOption(val label: String, val scaleFactor: Float) {

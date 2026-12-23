@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoGraph
 import androidx.compose.material.icons.outlined.Calculate
@@ -158,6 +159,7 @@ fun FinanceScreen(
     onOpenRecurringBills: () -> Unit,
     onSaveCustomerNote: (displayName: String, phoneNumber: String, note: String) -> Unit,
     onExecutePulsaRebalance: (Long, Long?, Long?, Long, Int, Int, Int) -> Unit = { _, _, _, _, _, _, _ -> },
+    onTopUpAgen: () -> Unit = {},
     onShowToast: (String) -> Unit,
     unlockedModules: Set<String>,
     onUnlockModule: (String) -> Unit,
@@ -331,6 +333,7 @@ fun FinanceScreen(
                     onDeletePulsa = onDeletePulsa,
                     onSaveCustomerNote = onSaveCustomerNote,
                     onExecuteRebalance = onExecutePulsaRebalance,
+                    onTopUpAgen = onTopUpAgen,
                     onShowToast = onShowToast
                 )
                 2 -> {
@@ -778,6 +781,7 @@ private fun PulsaTabContent(
     onDeletePulsa: (Long) -> Unit,
     onSaveCustomerNote: (displayName: String, phoneNumber: String, note: String) -> Unit,
     onExecuteRebalance: (Long, Long?, Long?, Long, Int, Int, Int) -> Unit,
+    onTopUpAgen: () -> Unit = {},
     onShowToast: (String) -> Unit
 ) {
     val semantic = LocalSemanticColors.current
@@ -856,6 +860,17 @@ private fun PulsaTabContent(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                androidx.compose.material3.Button(
+                    onClick = onTopUpAgen,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pulsa_topup_agen_btn")
+                ) {
+                    Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Isi Saldo Agen", maxLines = 1)
+                }
+                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1124,7 +1139,11 @@ private fun PulsaItemCard(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = buildString {
-                        if (row.phoneNumber.isNotBlank()) append("HP: ${row.phoneNumber}")
+                        if (row.buyerName.isNotBlank()) append(row.buyerName)
+                        if (row.phoneNumber.isNotBlank()) {
+                            if (isNotEmpty()) append(" • ")
+                            append("HP: ${row.phoneNumber}")
+                        }
                         if (row.customerId.isNotBlank()) {
                             if (isNotEmpty()) append(" • ")
                             append("ID: ${row.customerId}")
@@ -1141,9 +1160,17 @@ private fun PulsaItemCard(
                         onClick = { onEditNote(matchedNote) }
                     )
                 }
-                if (row.costPrice != null || row.isRefunded || row.isPricePending) {
+                val isKasbon = row.paymentStatus.equals("KASBON", ignoreCase = true)
+                if (row.costPrice != null || row.isRefunded || row.isPricePending || isKasbon || (latestCostChange != null && latestCostChange.diffAmount != 0L)) {
                     Spacer(Modifier.height(6.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (isKasbon) {
+                            StatusPill(
+                                text = "Kasbon",
+                                textColor = semantic.expense,
+                                containerColor = semantic.expenseContainer
+                            )
+                        }
                         row.costPrice?.let { modal ->
                             StatusPill(
                                 text = "Modal ${formatRupiah(modal, privacy)}",

@@ -81,6 +81,8 @@ import com.example.ui.theme.MoneyHeroStyle
 import com.example.ui.theme.MoneyMediumStyle
 import com.example.ui.theme.MoneySmallStyle
 
+import com.example.ui.gamification.GamificationMiniBanner
+import com.example.ui.gamification.StreakFreezeUsedBanner
 import com.example.ui.finance.computeBillDaysRemaining
 
 @Composable
@@ -102,6 +104,8 @@ fun HomeScreen(
     onEditTransaction: (TransactionEntity) -> Unit,
     onReviewDraft: (NotificationTxDraftEntity) -> Unit,
     onDismissDraft: (NotificationTxDraftEntity) -> Unit,
+    onOpenGamification: () -> Unit = {},
+    onDismissFreezeBanner: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val privacy = state.prefs.isPrivacyEnabled
@@ -189,6 +193,24 @@ fun HomeScreen(
                             tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
+                }
+            }
+
+            // Gamification Mini Banner & Auto-Freeze Notice
+            item {
+                val gProfile = state.gamification.profile
+                val showFreezeBanner = gProfile.lastFreezeUsedDate == today &&
+                    gProfile.lastFreezeBannerDismissedDate != today
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StreakFreezeUsedBanner(
+                        visible = showFreezeBanner,
+                        streakCount = gProfile.currentAppStreak,
+                        onDismiss = onDismissFreezeBanner
+                    )
+                    GamificationMiniBanner(
+                        state = state,
+                        onClick = onOpenGamification
+                    )
                 }
             }
 

@@ -30,6 +30,8 @@ class LifeLedgerApp : Application() {
             if (!prefs.freshStartCompleted) {
                 container.seeder.seedIfEmpty()
             }
+            container.repository.ensureDefaultTransferPresets()
+            container.repository.ensureGamificationProfileAndStreak()
             HabitAlarmScheduler.rescheduleAllActiveAlarms(this@LifeLedgerApp)
             ScheduleReminderScheduler.rescheduleAllActive(this@LifeLedgerApp)
             AutoBackupScheduler.applySchedule(this@LifeLedgerApp, prefs.autoBackupMode)

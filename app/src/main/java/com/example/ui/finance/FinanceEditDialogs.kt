@@ -79,11 +79,20 @@ fun EditPulsaSheet(
     var costText by remember(item.id) { mutableStateOf(item.costPrice?.toString().orEmpty()) }
     var priceText by remember(item.id) { mutableStateOf(item.price.toString()) }
     var paymentMethod by remember(item.id) { mutableStateOf(item.paymentMethod) }
+    var paymentStatus by remember(item.id) { mutableStateOf(item.paymentStatus.ifBlank { "LUNAS" }) }
+    var buyerName by remember(item.id) { mutableStateOf(item.buyerName) }
     var status by remember(item.id) { mutableStateOf(item.status) }
     var note by remember(item.id) { mutableStateOf(item.note) }
     var txDateMillis by remember(item.id) { mutableLongStateOf(item.transactionDate) }
     var selectedAccountId by remember(item.id) {
         mutableStateOf(item.accountId ?: businessAccounts.firstOrNull()?.id)
+    }
+    var receiveAccountId by remember(item.id) {
+        mutableStateOf(
+            item.receiveAccountId
+                ?: accounts.firstOrNull { it.type == AccountType.PRIBADI }?.id
+                ?: accounts.firstOrNull()?.id
+        )
     }
     var showDatePicker by remember { mutableStateOf(false) }
 
@@ -91,6 +100,7 @@ fun EditPulsaSheet(
     val costPrice = costText.toLongOrNull()
     val estimatedProfit = if (costPrice != null) sellPrice - costPrice else null
     val isFailed = status.equals("Gagal", ignoreCase = true)
+    val isKasbon = paymentStatus.equals("KASBON", ignoreCase = true)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -185,24 +195,6 @@ fun EditPulsaSheet(
                 }
             }
 
-            Text("Metode Pembayaran", style = MaterialTheme.typography.labelMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("Tunai", "QRIS", "Transfer", "Saldo").forEach { method ->
-                    FilterChip(
-                        selected = paymentMethod.equals(method, ignoreCase = true),
-                        onClick = { paymentMethod = method },
-                        label = { Text(method) }
-                    )
-                }
-            }
-            OutlinedTextField(
-                value = paymentMethod,
-                onValueChange = { paymentMethod = it },
-                label = { Text("Keterangan Pembayaran (opsional)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
             Text("Status Transaksi", style = MaterialTheme.typography.labelMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("Sukses", "Pending", "Gagal").forEach { st ->
@@ -214,12 +206,16 @@ fun EditPulsaSheet(
                 }
             }
 
-            if (isFailed && businessAccounts.isNotEmpty()) {
-                val refundAmt = costPrice ?: sellPrice
+            if (businessAccounts.isNotEmpty()) {
+                val modalAmt = costPrice ?: sellPrice
                 Text(
-                    text = "Rekening Bisnis penerima refund modal (${formatRupiah(refundAmt)}):",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = semantic.expense
+                    text = if (isFailed) {
+                        "Rekening Bisnis penerima refund modal (${formatRupiah(modalAmt)}):"
+                    } else {
+                        "Rekening Bisnis sumber modal (${formatRupiah(modalAmt)}):"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isFailed) semantic.expense else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     businessAccounts.forEach { acc ->
@@ -230,6 +226,58 @@ fun EditPulsaSheet(
                         )
                     }
                 }
+            }
+
+            Text("Status Pembayaran Pembeli", style = MaterialTheme.typography.labelMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = !isKasbon,
+                    onClick = { paymentStatus = "LUNAS" },
+                    label = { Text("Lunas") }
+                )
+                FilterChip(
+                    selected = isKasbon,
+                    onClick = { paymentStatus = "KASBON" },
+                    label = { Text("Kasbon / Belum Lunas") }
+                )
+            }
+
+            if (isKasbon) {
+                OutlinedTextField(
+                    value = buyerName,
+                    onValueChange = { buyerName = it },
+                    label = { Text("Nama Pembeli (opsional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_pulsa_buyer_name")
+                )
+            } else {
+                Text("Metode Pembayaran", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Tunai", "QRIS", "Transfer", "Saldo").forEach { method ->
+                        FilterChip(
+                            selected = paymentMethod.equals(method, ignoreCase = true),
+                            onClick = { paymentMethod = method },
+                            label = { Text(method) }
+                        )
+                    }
+                }
+                Text("Rekening Penerima Harga Jual", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    accounts.forEach { acc ->
+                        FilterChip(
+                            selected = receiveAccountId == acc.id,
+                            onClick = { receiveAccountId = acc.id },
+                            label = { Text(acc.name) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = paymentMethod,
+                    onValueChange = { paymentMethod = it },
+                    label = { Text("Keterangan Pembayaran (opsional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             Row(
@@ -269,16 +317,19 @@ fun EditPulsaSheet(
                                 nominal = nominal.trim(),
                                 phoneNumber = phoneNumber.trim(),
                                 customerId = customerId.trim(),
+                                buyerName = buyerName.trim(),
+                                paymentStatus = paymentStatus,
+                                receiveAccountId = if (isKasbon) null else receiveAccountId,
                                 costPrice = costPrice,
                                 price = sellPrice,
-                                paymentMethod = paymentMethod.trim().ifEmpty { "Tunai" },
+                                paymentMethod = if (isKasbon) "Kasbon" else paymentMethod.trim().ifEmpty { "Tunai" },
                                 status = status,
                                 transactionDate = txDateMillis,
                                 rawDateText = formatDateTime(txDateMillis),
                                 note = note.trim(),
                                 accountId = selectedAccountId
                             ),
-                            if (isFailed) selectedAccountId else item.accountId
+                            selectedAccountId
                         )
                     },
                     enabled = product.isNotBlank() && sellPrice > 0L,

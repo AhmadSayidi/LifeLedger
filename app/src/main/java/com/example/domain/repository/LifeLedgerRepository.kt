@@ -3,8 +3,10 @@ package com.example.domain.repository
 import androidx.room.withTransaction
 import com.example.core.model.DebtDirection
 import com.example.core.model.DebtStatus
+import com.example.core.model.PulsaSource
 import com.example.core.model.TransactionType
 import com.example.core.util.sanitizeIndonesianPhone
+import com.example.core.util.shiftIsoDate
 import com.example.core.util.todayIsoDate
 import com.example.data.local.db.AppDatabase
 import com.example.data.local.entity.AccountEntity
@@ -26,9 +28,15 @@ import com.example.data.local.entity.RecurringBillEntity
 import com.example.data.local.entity.SavingGoalEntity
 import com.example.data.local.entity.ScheduleEntity
 import com.example.data.local.entity.TransactionEntity
+import com.example.data.local.entity.TransferPresetEntity
+import com.example.data.local.entity.GamificationEventEntity
+import com.example.data.local.entity.GamificationProfileEntity
 import com.example.data.local.entity.buildPulsaProductKey
+import com.example.core.model.TransferLabel
+import com.example.domain.usecase.GamificationEngine
 import com.example.domain.usecase.HabitStreakCalculator
 import kotlinx.coroutines.flow.Flow
+import kotlin.random.Random
 
 class LifeLedgerRepository(private val db: AppDatabase) {
 
@@ -55,12 +63,23 @@ class LifeLedgerRepository(private val db: AppDatabase) {
     // --- Transactions ---
     val allTransactions: Flow<List<TransactionEntity>> = db.transactionDao().observeAll()
     fun recentTransactions(limit: Int = 5): Flow<List<TransactionEntity>> = db.transactionDao().observeRecent(limit)
-    suspend fun saveTransaction(tx: TransactionEntity): Long =
-        if (tx.id == 0L) db.transactionDao().insert(tx)
+    suspend fun saveTransaction(tx: TransactionEntity): Long = db.withTransaction {
+        val isNew = tx.id == 0L
+        val savedId = if (isNew) db.transactionDao().insert(tx)
         else {
             db.transactionDao().update(tx)
             tx.id
         }
+        if (isNew) {
+            awardGamificationLocked(
+                eventType = GamificationEngine.EVENT_TX_CREATE,
+                xp = 10,
+                coins = 5,
+                maxPerDay = GamificationEngine.MAX_TX_REWARDS_PER_DAY
+            )
+        }
+        savedId
+    }
     suspend fun deleteTransaction(id: Long) = db.transactionDao().deleteById(id)
 
     // --- Bisnis Pulsa ---
@@ -70,17 +89,210 @@ class LifeLedgerRepository(private val db: AppDatabase) {
 
     suspend fun savePulsaTransaction(item: PulsaTransactionEntity): Long = db.withTransaction {
         recordPulsaCostChangeLocked(item, source = "MANUAL")
-        if (item.id == 0L) db.pulsaTransactionDao().insert(item)
+        val savedId = if (item.id == 0L) db.pulsaTransactionDao().insert(item)
         else {
             db.pulsaTransactionDao().update(item)
             item.id
         }
+        val persisted = item.copy(id = savedId)
+        val synced = syncPulsaAccountingLocked(persisted, hadPriorModalTx = persisted.modalTransactionId != null)
+        db.pulsaTransactionDao().update(synced)
+        if (item.id == 0L && synced.status.equals("Sukses", ignoreCase = true)) {
+            awardGamificationLocked(
+                eventType = GamificationEngine.EVENT_PULSA_SALE,
+                xp = 15,
+                coins = 10,
+                maxPerDay = GamificationEngine.MAX_PULSA_REWARDS_PER_DAY
+            )
+        }
+        savedId
     }
 
     suspend fun importPulsaBatch(items: List<PulsaTransactionEntity>): Int = db.withTransaction {
         if (items.isEmpty()) return@withTransaction 0
         items.forEach { recordPulsaCostChangeLocked(it, source = "EXCEL") }
         db.pulsaTransactionDao().insertAllIgnoreDuplicates(items).count { it != -1L }
+    }
+
+    private suspend fun syncPulsaAccountingLocked(
+        item: PulsaTransactionEntity,
+        hadPriorModalTx: Boolean
+    ): PulsaTransactionEntity {
+        val isSuccess = item.status.equals("Sukses", ignoreCase = true)
+        val isFailed = item.status.equals("Gagal", ignoreCase = true)
+        val isKasbon = item.paymentStatus.equals("KASBON", ignoreCase = true)
+        val modalAmount = (item.costPrice ?: item.price).coerceAtLeast(0L)
+        val modalAccId = item.accountId
+
+        var modalTxId = item.modalTransactionId
+        var incomeTxId = item.incomeTransactionId
+        var linkedDebtId = item.linkedDebtId
+        var isRefunded = item.isRefunded
+        var refundTxId = item.refundTransactionId
+
+        // 1. Sync modal deduction from Business account when Sukses
+        if (isSuccess && modalAccId != null && modalAmount > 0L) {
+            // If previously refunded via legacy refund tx, clean it up before deducting modal again
+            if (refundTxId != null) {
+                db.transactionDao().deleteById(refundTxId)
+                refundTxId = null
+                isRefunded = false
+            }
+            val existingModal = modalTxId?.let { db.transactionDao().getById(it) }
+            if (existingModal != null) {
+                db.transactionDao().update(
+                    existingModal.copy(
+                        amount = modalAmount,
+                        accountId = modalAccId,
+                        title = "Modal Pulsa (${item.product})",
+                        note = "Auto-potong modal ID: ${item.externalId}",
+                        occurredAt = item.transactionDate
+                    )
+                )
+            } else {
+                modalTxId = db.transactionDao().insert(
+                    TransactionEntity(
+                        type = TransactionType.PENGELUARAN,
+                        amount = modalAmount,
+                        accountId = modalAccId,
+                        title = "Modal Pulsa (${item.product})",
+                        note = "Auto-potong modal ID: ${item.externalId}",
+                        occurredAt = item.transactionDate
+                    )
+                )
+            }
+        } else {
+            // Pending or Gagal: remove linked modal deduction so balance is automatically refunded
+            if (modalTxId != null) {
+                db.transactionDao().deleteById(modalTxId)
+                modalTxId = null
+                if (isFailed) {
+                    isRefunded = true
+                }
+            } else if (isFailed && !hadPriorModalTx && item.source == PulsaSource.EXCEL_IMPORT && !isRefunded && modalAccId != null && modalAmount > 0L) {
+                // Legacy Excel-imported row that didn't have modalTransactionId: use refund tx
+                refundTxId = db.transactionDao().insert(
+                    TransactionEntity(
+                        type = TransactionType.PEMASUKAN,
+                        amount = modalAmount,
+                        accountId = modalAccId,
+                        title = "Refund Modal Pulsa (${item.product})",
+                        note = "Auto-refund transaksi Gagal ID: ${item.externalId}",
+                        occurredAt = System.currentTimeMillis()
+                    )
+                )
+                isRefunded = true
+            }
+        }
+
+        // 2. Sync Lunas income OR Kasbon Piutang
+        if (isSuccess && !isKasbon) {
+            // If switched from Kasbon -> Lunas and linked debt has zero payments, remove the unpaid debt
+            if (linkedDebtId != null) {
+                val existingDebt = db.debtDao().getById(linkedDebtId)
+                if (existingDebt != null && existingDebt.paidAmount == 0L) {
+                    db.debtDao().deleteById(existingDebt.id)
+                    linkedDebtId = null
+                }
+            }
+            val recvAccId = item.receiveAccountId
+            if (recvAccId != null && item.price > 0L && !item.isPricePending) {
+                val existingIncome = incomeTxId?.let { db.transactionDao().getById(it) }
+                if (existingIncome != null) {
+                    db.transactionDao().update(
+                        existingIncome.copy(
+                            amount = item.price,
+                            accountId = recvAccId,
+                            title = "Penjualan Pulsa (${item.product})",
+                            note = "Auto-masuk lunas ID: ${item.externalId}",
+                            occurredAt = item.transactionDate
+                        )
+                    )
+                } else {
+                    incomeTxId = db.transactionDao().insert(
+                        TransactionEntity(
+                            type = TransactionType.PEMASUKAN,
+                            amount = item.price,
+                            accountId = recvAccId,
+                            title = "Penjualan Pulsa (${item.product})",
+                            note = "Auto-masuk lunas ID: ${item.externalId}",
+                            occurredAt = item.transactionDate
+                        )
+                    )
+                }
+            } else if (recvAccId == null && incomeTxId != null) {
+                db.transactionDao().deleteById(incomeTxId)
+                incomeTxId = null
+            }
+        } else if (isSuccess && isKasbon) {
+            // Kasbon: remove direct sale income if any, and ensure a linked PIUTANG exists
+            if (incomeTxId != null) {
+                db.transactionDao().deleteById(incomeTxId)
+                incomeTxId = null
+            }
+            val buyerLabel = item.buyerName.trim()
+                .ifBlank { item.customerId.trim() }
+                .ifBlank { item.phoneNumber.trim() }
+                .ifBlank { "Pembeli ${item.product}" }
+            val cleanPhone = sanitizeIndonesianPhone(item.phoneNumber)
+            val existingDebt = linkedDebtId?.let { db.debtDao().getById(it) }
+            if (existingDebt != null) {
+                val safePrincipal = item.price.coerceAtLeast(1L)
+                val safePaid = existingDebt.paidAmount.coerceAtMost(safePrincipal)
+                val newDebtStatus = when {
+                    safePaid >= safePrincipal -> DebtStatus.LUNAS
+                    safePaid > 0L -> DebtStatus.SEBAGIAN
+                    else -> DebtStatus.BELUM_LUNAS
+                }
+                db.debtDao().update(
+                    existingDebt.copy(
+                        personName = buyerLabel,
+                        principalAmount = safePrincipal,
+                        paidAmount = safePaid,
+                        status = newDebtStatus,
+                        phoneNumber = cleanPhone.ifBlank { existingDebt.phoneNumber },
+                        note = "Kasbon Pulsa: ${item.product} (${item.externalId})",
+                        linkedPulsaId = item.id,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            } else if (item.price > 0L) {
+                linkedDebtId = db.debtDao().insert(
+                    DebtEntity(
+                        direction = DebtDirection.PIUTANG,
+                        personName = buyerLabel,
+                        principalAmount = item.price,
+                        paidAmount = 0L,
+                        status = DebtStatus.BELUM_LUNAS,
+                        accountId = null,
+                        phoneNumber = cleanPhone,
+                        note = "Kasbon Pulsa: ${item.product} (${item.externalId})",
+                        linkedPulsaId = item.id
+                    )
+                )
+            }
+        } else {
+            // Pending or Gagal: clean up income and unpaid kasbon debt
+            if (incomeTxId != null) {
+                db.transactionDao().deleteById(incomeTxId)
+                incomeTxId = null
+            }
+            if (linkedDebtId != null) {
+                val existingDebt = db.debtDao().getById(linkedDebtId)
+                if (existingDebt != null && existingDebt.paidAmount == 0L) {
+                    db.debtDao().deleteById(existingDebt.id)
+                    linkedDebtId = null
+                }
+            }
+        }
+
+        return item.copy(
+            modalTransactionId = modalTxId,
+            incomeTransactionId = incomeTxId,
+            linkedDebtId = linkedDebtId,
+            isRefunded = isRefunded,
+            refundTransactionId = refundTxId
+        )
     }
 
     private suspend fun recordPulsaCostChangeLocked(
@@ -125,8 +337,7 @@ class LifeLedgerRepository(private val db: AppDatabase) {
 
     /**
      * Switches a Pulsa transaction's status between Sukses, Pending, and Gagal.
-     * - Changing to Gagal automatically refunds modal (costPrice ?: price) into the chosen Business account once.
-     * - Changing back from Gagal to Sukses/Pending removes the linked refund transaction so balances stay exact.
+     * Automatically syncs modal deduction/refund and income/kasbon links.
      */
     suspend fun changePulsaStatus(
         pulsaId: Long,
@@ -135,56 +346,32 @@ class LifeLedgerRepository(private val db: AppDatabase) {
     ): String = db.withTransaction {
         val current = db.pulsaTransactionDao().getById(pulsaId) ?: return@withTransaction "Transaksi tidak ditemukan."
         val targetNorm = newStatus.trim()
-        val wasFailed = current.status.equals("Gagal", ignoreCase = true)
-        val isNowFailed = targetNorm.equals("Gagal", ignoreCase = true)
-
-        if (isNowFailed) {
-            var refunded = current.isRefunded
-            var refundTxId = current.refundTransactionId
-            val targetAcc = refundAccountId ?: current.accountId
-            val refundAmount = current.costPrice ?: current.price
-            if (!refunded && targetAcc != null && refundAmount > 0L) {
-                refundTxId = db.transactionDao().insert(
-                    TransactionEntity(
-                        type = TransactionType.PEMASUKAN,
-                        amount = refundAmount,
-                        accountId = targetAcc,
-                        title = "Refund Modal Pulsa (${current.product})",
-                        note = "Auto-refund transaksi Gagal ID: ${current.externalId}",
-                        occurredAt = System.currentTimeMillis()
-                    )
-                )
-                refunded = true
-            }
-            db.pulsaTransactionDao().update(
-                current.copy(
-                    status = "Gagal",
-                    isRefunded = refunded,
-                    refundTransactionId = refundTxId,
-                    accountId = targetAcc ?: current.accountId
-                )
+        val hadModalTx = current.modalTransactionId != null
+        val candidate = current.copy(
+            status = targetNorm,
+            accountId = refundAccountId ?: current.accountId
+        )
+        val synced = syncPulsaAccountingLocked(candidate, hadPriorModalTx = hadModalTx)
+        db.pulsaTransactionDao().update(synced)
+        if (!current.status.equals("Sukses", ignoreCase = true) && targetNorm.equals("Sukses", ignoreCase = true)) {
+            awardGamificationLocked(
+                eventType = GamificationEngine.EVENT_PULSA_SALE,
+                xp = 15,
+                coins = 10,
+                maxPerDay = GamificationEngine.MAX_PULSA_REWARDS_PER_DAY
             )
-            if (refunded && refundTxId != null) "Status Gagal — modal direfund ke rekening Bisnis."
-            else "Status diubah ke Gagal."
-        } else {
-            // Reversing from Gagal removes the auto-refund entry to keep balance accurate
-            if (wasFailed && current.refundTransactionId != null) {
-                db.transactionDao().deleteById(current.refundTransactionId)
-            }
-            db.pulsaTransactionDao().update(
-                current.copy(
-                    status = targetNorm,
-                    isRefunded = false,
-                    refundTransactionId = null
-                )
-            )
-            "Status diubah ke $targetNorm."
+        }
+        when {
+            targetNorm.equals("Gagal", ignoreCase = true) && (hadModalTx || synced.refundTransactionId != null) ->
+                "Status Gagal — modal otomatis dikembalikan ke rekening Bisnis."
+            targetNorm.equals("Sukses", ignoreCase = true) && synced.modalTransactionId != null ->
+                "Status Sukses — saldo rekening Bisnis & pembayaran tersinkron."
+            else -> "Status diubah ke $targetNorm."
         }
     }
 
     /**
-     * Full edit of a Pulsa transaction. Keeps linked refund transaction in transactions table
-     * accurate if status is/was Gagal or if modal/price changed while Gagal.
+     * Full edit of a Pulsa transaction. Keeps linked modal, income, refund, and kasbon debt accurate.
      */
     suspend fun updatePulsaDetail(
         updated: PulsaTransactionEntity,
@@ -193,50 +380,8 @@ class LifeLedgerRepository(private val db: AppDatabase) {
         val current = db.pulsaTransactionDao().getById(updated.id)
             ?: return@withTransaction "Transaksi pulsa tidak ditemukan."
 
-        val wasFailed = current.status.equals("Gagal", ignoreCase = true)
-        val isNowFailed = updated.status.equals("Gagal", ignoreCase = true)
-        val modalAmount = updated.costPrice ?: updated.price
+        val hadModalTx = current.modalTransactionId != null
         val targetAcc = refundAccountId ?: updated.accountId ?: current.accountId
-
-        var isRefunded = current.isRefunded
-        var refundTxId = current.refundTransactionId
-
-        if (isNowFailed) {
-            if (refundTxId != null) {
-                val existingTx = db.transactionDao().getById(refundTxId)
-                if (existingTx != null) {
-                    db.transactionDao().update(
-                        existingTx.copy(
-                            amount = modalAmount.coerceAtLeast(0L),
-                            accountId = targetAcc ?: existingTx.accountId,
-                            title = "Refund Modal Pulsa (${updated.product})",
-                            note = "Auto-refund transaksi Gagal ID: ${updated.externalId}"
-                        )
-                    )
-                    isRefunded = true
-                } else {
-                    refundTxId = null
-                    isRefunded = false
-                }
-            }
-            if (!isRefunded && targetAcc != null && modalAmount > 0L) {
-                refundTxId = db.transactionDao().insert(
-                    TransactionEntity(
-                        type = TransactionType.PEMASUKAN,
-                        amount = modalAmount,
-                        accountId = targetAcc,
-                        title = "Refund Modal Pulsa (${updated.product})",
-                        note = "Auto-refund transaksi Gagal ID: ${updated.externalId}",
-                        occurredAt = System.currentTimeMillis()
-                    )
-                )
-                isRefunded = true
-            }
-        } else if (wasFailed && refundTxId != null) {
-            db.transactionDao().deleteById(refundTxId)
-            refundTxId = null
-            isRefunded = false
-        }
 
         val oldModal = current.costPrice
         val newModal = updated.costPrice
@@ -259,21 +404,35 @@ class LifeLedgerRepository(private val db: AppDatabase) {
             recordPulsaCostChangeLocked(updated, source = "MANUAL")
         }
 
-        db.pulsaTransactionDao().update(
-            updated.copy(
-                accountId = targetAcc,
-                isPricePending = false,
-                isRefunded = isRefunded,
-                refundTransactionId = refundTxId
-            )
+        val candidate = updated.copy(
+            accountId = targetAcc,
+            isPricePending = false,
+            modalTransactionId = current.modalTransactionId,
+            incomeTransactionId = current.incomeTransactionId,
+            linkedDebtId = current.linkedDebtId,
+            refundTransactionId = current.refundTransactionId,
+            isRefunded = current.isRefunded
         )
-        "Transaksi pulsa diperbarui."
+        val synced = syncPulsaAccountingLocked(candidate, hadPriorModalTx = hadModalTx)
+        db.pulsaTransactionDao().update(synced)
+        "Transaksi pulsa & saldo tersinkron."
     }
 
     suspend fun deletePulsaTransaction(id: Long) = db.withTransaction {
-        val existing = db.pulsaTransactionDao().getById(id)
-        if (existing?.refundTransactionId != null) {
+        val existing = db.pulsaTransactionDao().getById(id) ?: return@withTransaction
+        if (existing.modalTransactionId != null) {
+            db.transactionDao().deleteById(existing.modalTransactionId)
+        }
+        if (existing.refundTransactionId != null) {
             db.transactionDao().deleteById(existing.refundTransactionId)
+        }
+        if (existing.linkedDebtId == null && existing.incomeTransactionId != null) {
+            db.transactionDao().deleteById(existing.incomeTransactionId)
+        } else if (existing.linkedDebtId != null) {
+            val debt = db.debtDao().getById(existing.linkedDebtId)
+            if (debt != null && debt.paidAmount == 0L) {
+                db.debtDao().deleteById(debt.id)
+            }
         }
         db.pulsaTransactionDao().deleteById(id)
     }
@@ -337,6 +496,30 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                 updatedAt = System.currentTimeMillis()
             )
         )
+
+        // When a Kasbon Piutang linked to a Pulsa transaction reaches LUNAS,
+        // update the Pulsa payment status to LUNAS without double-counting income.
+        if (debt.direction == DebtDirection.PIUTANG && debt.linkedPulsaId != null && newStatus == DebtStatus.LUNAS) {
+            val linkedPulsa = db.pulsaTransactionDao().getById(debt.linkedPulsaId)
+            if (linkedPulsa != null) {
+                db.pulsaTransactionDao().update(
+                    linkedPulsa.copy(
+                        paymentStatus = "LUNAS",
+                        receiveAccountId = accountId ?: linkedPulsa.receiveAccountId,
+                        incomeTransactionId = linkedTxId ?: linkedPulsa.incomeTransactionId
+                    )
+                )
+            }
+        }
+
+        if (debt.status != DebtStatus.LUNAS && newStatus == DebtStatus.LUNAS) {
+            awardGamificationLocked(
+                eventType = GamificationEngine.EVENT_DEBT_PAID,
+                xp = 15,
+                coins = 10,
+                maxPerDay = GamificationEngine.MAX_DEBT_REWARDS_PER_DAY
+            )
+        }
     }
 
     suspend fun addDebtPrincipal(
@@ -441,6 +624,16 @@ class LifeLedgerRepository(private val db: AppDatabase) {
             true
         } else {
             db.moodLogDao().insert(mood.copy(recordedAt = System.currentTimeMillis()))
+            // Award daily Journal + Mood reward once both are logged (or mood logged today)
+            val hasJournalToday = db.journalDao().getAllOnce().any { it.entryDate == mood.logDate }
+            if (hasJournalToday) {
+                awardGamificationLocked(
+                    eventType = GamificationEngine.EVENT_JOURNAL_MOOD,
+                    xp = 20,
+                    coins = 10,
+                    maxPerDay = 1
+                )
+            }
             false
         }
     }
@@ -571,7 +764,7 @@ class LifeLedgerRepository(private val db: AppDatabase) {
             val habit = db.habitDao().getHabitById(habitId)
             val existing = db.habitDao().getLogForDate(habitId, isoDate)
             val fullCount = if (habit?.targetPeriod == "DAILY") (habit.targetCount.coerceAtLeast(1)) else 1
-            when {
+            val completedNow = when {
                 existing == null -> {
                     db.habitDao().insertLog(
                         HabitLogEntity(
@@ -582,9 +775,11 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                             progressCount = fullCount
                         )
                     )
+                    true
                 }
                 existing.completed -> {
                     db.habitDao().deleteLog(habitId, isoDate)
+                    false
                 }
                 existing.isFrozen -> {
                     // Switching from frozen to completed refunds the freeze token
@@ -602,6 +797,7 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                             freezeUsedCount = (habit.freezeUsedCount - 1).coerceAtLeast(0)
                         )
                     }
+                    true
                 }
                 else -> {
                     db.habitDao().insertLog(
@@ -611,9 +807,18 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                             completedAt = System.currentTimeMillis()
                         )
                     )
+                    true
                 }
             }
             recalculateHabitStreakLocked(habitId)
+            if (completedNow && isoDate == todayIsoDate()) {
+                awardGamificationLocked(
+                    eventType = GamificationEngine.EVENT_HABIT_DONE,
+                    xp = 15,
+                    coins = 5,
+                    maxPerDay = GamificationEngine.MAX_HABIT_REWARDS_PER_DAY
+                )
+            }
         }
     }
 
@@ -711,8 +916,18 @@ class LifeLedgerRepository(private val db: AppDatabase) {
     // --- Jurnal ---
     val allJournalEntries: Flow<List<JournalEntryEntity>> = db.journalDao().observeAll()
     fun observeJournalByDate(isoDate: String): Flow<JournalEntryEntity?> = db.journalDao().observeByDate(isoDate)
-    suspend fun saveJournalEntry(entry: JournalEntryEntity): Long =
-        db.journalDao().upsert(entry.copy(updatedAt = System.currentTimeMillis()))
+    suspend fun saveJournalEntry(entry: JournalEntryEntity): Long = db.withTransaction {
+        val savedId = db.journalDao().upsert(entry.copy(updatedAt = System.currentTimeMillis()))
+        if (entry.entryDate == todayIsoDate()) {
+            awardGamificationLocked(
+                eventType = GamificationEngine.EVENT_JOURNAL_MOOD,
+                xp = 20,
+                coins = 10,
+                maxPerDay = 1
+            )
+        }
+        savedId
+    }
     suspend fun importJournalEntries(entries: List<JournalEntryEntity>) {
         if (entries.isEmpty()) return
         db.journalDao().insertAll(entries.map { it.copy(updatedAt = System.currentTimeMillis()) })
@@ -784,6 +999,34 @@ class LifeLedgerRepository(private val db: AppDatabase) {
     val pendingNotificationDrafts: Flow<List<NotificationTxDraftEntity>> = db.notificationTxDraftDao().observePending()
     suspend fun updateDraftStatus(id: Long, status: String) = db.notificationTxDraftDao().updateStatus(id, status)
 
+    // --- Preset Transfer ---
+    val allTransferPresets: Flow<List<TransferPresetEntity>> = db.transferPresetDao().observeAll()
+
+    suspend fun ensureDefaultTransferPresets() {
+        if (db.transferPresetDao().count() == 0) {
+            db.transferPresetDao().insert(
+                TransferPresetEntity(
+                    name = "Top-Up Agen Pulsa (+0.7%)",
+                    transferLabel = TransferLabel.SUNTIK_MODAL,
+                    fromAccountId = null,
+                    toAccountId = null,
+                    adminFeeType = "PERCENT",
+                    adminFeeValue = 0.7,
+                    sortOrder = 0
+                )
+            )
+        }
+    }
+
+    suspend fun saveTransferPreset(preset: TransferPresetEntity): Long =
+        if (preset.id == 0L) db.transferPresetDao().insert(preset)
+        else {
+            db.transferPresetDao().update(preset)
+            preset.id
+        }
+
+    suspend fun deleteTransferPreset(id: Long) = db.transferPresetDao().deleteById(id)
+
     // --- Quick Starter Templates (non-duplicating) ---
     suspend fun loadQuickStarterTemplates(): Pair<Int, Int> = db.withTransaction {
         val existingCats = db.categoryDao().getAllCategoriesOnce()
@@ -837,6 +1080,205 @@ class LifeLedgerRepository(private val db: AppDatabase) {
         }
 
         starterCategories.size to starterHabits.size
+    }
+
+    // --- Gamifikasi Offline (XP, Level, Koin, Streak Freeze, Peti Harian, Toko) ---
+    val gamificationProfile: Flow<GamificationProfileEntity?> = db.gamificationDao().observeProfile()
+    val allGamificationEvents: Flow<List<GamificationEventEntity>> = db.gamificationDao().observeAllEvents()
+
+    suspend fun ensureGamificationProfileAndStreak() = db.withTransaction {
+        val today = todayIsoDate()
+        val yesterday = shiftIsoDate(today, -1)
+        val dayBefore = shiftIsoDate(today, -2)
+        val existing = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
+
+        var updated = existing
+        // If user missed strictly 1 day (last active = day before yesterday) and holds a freeze, preserve streak
+        if (existing.lastActiveDate == dayBefore && existing.currentAppStreak > 0) {
+            if (existing.streakFreezes > 0) {
+                updated = existing.copy(
+                    streakFreezes = (existing.streakFreezes - 1).coerceAtLeast(0),
+                    lastActiveDate = yesterday,
+                    lastFreezeUsedDate = today,
+                    updatedAt = System.currentTimeMillis()
+                )
+            } else {
+                updated = existing.copy(
+                    currentAppStreak = 0,
+                    updatedAt = System.currentTimeMillis()
+                )
+            }
+        } else if (existing.lastActiveDate.isNotBlank() && existing.lastActiveDate < dayBefore) {
+            updated = existing.copy(
+                currentAppStreak = 0,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+        db.gamificationDao().upsertProfile(updated)
+    }
+
+    private suspend fun awardGamificationLocked(
+        eventType: String,
+        xp: Int,
+        coins: Int,
+        maxPerDay: Int
+    ): Boolean {
+        val today = todayIsoDate()
+        val countToday = db.gamificationDao().countEventsForDateAndType(today, eventType)
+        if (countToday >= maxPerDay) return false
+
+        val yesterday = shiftIsoDate(today, -1)
+        val dayBefore = shiftIsoDate(today, -2)
+        val profile = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
+
+        var nextFreezes = profile.streakFreezes
+        var nextFreezeUsedDate = profile.lastFreezeUsedDate
+        val nextStreak = when {
+            profile.lastActiveDate == today -> profile.currentAppStreak.coerceAtLeast(1)
+            profile.lastActiveDate == yesterday -> profile.currentAppStreak + 1
+            profile.lastActiveDate == dayBefore && profile.currentAppStreak > 0 && profile.streakFreezes > 0 -> {
+                nextFreezes = (profile.streakFreezes - 1).coerceAtLeast(0)
+                nextFreezeUsedDate = today
+                profile.currentAppStreak + 1
+            }
+            else -> 1
+        }
+        val nextBestStreak = maxOf(profile.bestAppStreak, nextStreak)
+
+        db.gamificationDao().insertEvent(
+            GamificationEventEntity(
+                eventDate = today,
+                eventType = eventType,
+                xpAwarded = xp,
+                coinsAwarded = coins
+            )
+        )
+
+        val monthKey = today.take(7)
+        val monthXp = db.gamificationDao().sumXpForMonth("$monthKey%")
+        val nextBestMonthXp = maxOf(profile.bestMonthlyXp, monthXp)
+        val nextBestMonthKey = if (monthXp >= profile.bestMonthlyXp) monthKey else profile.bestMonthlyKey
+
+        db.gamificationDao().upsertProfile(
+            profile.copy(
+                totalXp = profile.totalXp + xp,
+                coins = profile.coins + coins,
+                streakFreezes = nextFreezes,
+                currentAppStreak = nextStreak,
+                bestAppStreak = nextBestStreak,
+                lastActiveDate = today,
+                bestMonthlyXp = nextBestMonthXp,
+                bestMonthlyKey = nextBestMonthKey,
+                lastFreezeUsedDate = nextFreezeUsedDate,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        return true
+    }
+
+    suspend fun openDailyChest(): String = db.withTransaction {
+        val today = todayIsoDate()
+        val profile = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
+        if (profile.lastChestOpenedDate == today) {
+            return@withTransaction "Peti Harian hari ini sudah dibuka."
+        }
+        val xpToday = db.gamificationDao().sumXpForDate(today)
+        val comboBonusXp = ((xpToday * 0.15).toInt()).coerceAtLeast(15)
+        val coinReward = Random.nextInt(15, 51) // +15 to +50 Coins
+
+        var nextChestProgress = profile.freezeChestProgress + 1
+        var nextFreezes = profile.streakFreezes
+        var gotFreeFreeze = false
+        if (nextChestProgress >= GamificationEngine.CHESTS_FOR_FREE_FREEZE) {
+            nextChestProgress = 0
+            if (nextFreezes < GamificationEngine.MAX_STREAK_FREEZES) {
+                nextFreezes += 1
+                gotFreeFreeze = true
+            }
+        }
+
+        db.gamificationDao().insertEvent(
+            GamificationEventEntity(
+                eventDate = today,
+                eventType = GamificationEngine.EVENT_DAILY_CHEST,
+                xpAwarded = comboBonusXp,
+                coinsAwarded = coinReward
+            )
+        )
+
+        val monthKey = today.take(7)
+        val monthXp = db.gamificationDao().sumXpForMonth("$monthKey%")
+        db.gamificationDao().upsertProfile(
+            profile.copy(
+                totalXp = profile.totalXp + comboBonusXp,
+                coins = profile.coins + coinReward,
+                streakFreezes = nextFreezes,
+                freezeChestProgress = nextChestProgress,
+                lastChestOpenedDate = today,
+                bestMonthlyXp = maxOf(profile.bestMonthlyXp, monthXp),
+                bestMonthlyKey = if (monthXp >= profile.bestMonthlyXp) monthKey else profile.bestMonthlyKey,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        if (gotFreeFreeze) {
+            "Peti dibuka! +$comboBonusXp XP Combo, +$coinReward Koin & +1 Streak Freeze gratis!"
+        } else {
+            "Peti dibuka! +$comboBonusXp XP Combo & +$coinReward Koin ($nextChestProgress/${GamificationEngine.CHESTS_FOR_FREE_FREEZE} menuju Streak Freeze)."
+        }
+    }
+
+    suspend fun buyStreakFreeze(): Result<String> = db.withTransaction {
+        val profile = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
+        if (profile.streakFreezes >= GamificationEngine.MAX_STREAK_FREEZES) {
+            return@withTransaction Result.failure(IllegalStateException("Stok Streak Freeze sudah penuh (maks. 3)."))
+        }
+        if (profile.coins < GamificationEngine.FREEZE_COST_COINS) {
+            return@withTransaction Result.failure(IllegalStateException("Koin belum cukup (butuh ${GamificationEngine.FREEZE_COST_COINS} Koin)."))
+        }
+        db.gamificationDao().upsertProfile(
+            profile.copy(
+                coins = profile.coins - GamificationEngine.FREEZE_COST_COINS,
+                streakFreezes = profile.streakFreezes + 1,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        Result.success("Streak Freeze dibeli! Stok: ${profile.streakFreezes + 1}/${GamificationEngine.MAX_STREAK_FREEZES}.")
+    }
+
+    suspend fun unlockOrEquipCosmetic(itemId: String, costCoins: Long, isFrame: Boolean): Result<String> = db.withTransaction {
+        val profile = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
+        val unlocked = GamificationEngine.parseUnlockedCosmetics(profile.unlockedCosmeticsCsv).toMutableSet()
+        if (itemId in unlocked) {
+            if (isFrame) {
+                db.gamificationDao().upsertProfile(
+                    profile.copy(equippedFrame = itemId, updatedAt = System.currentTimeMillis())
+                )
+            }
+            return@withTransaction Result.success("Kosmetik dipasang!")
+        }
+        if (profile.coins < costCoins) {
+            return@withTransaction Result.failure(IllegalStateException("Koin belum cukup (butuh $costCoins Koin)."))
+        }
+        unlocked.add(itemId)
+        db.gamificationDao().upsertProfile(
+            profile.copy(
+                coins = profile.coins - costCoins,
+                unlockedCosmeticsCsv = unlocked.joinToString(","),
+                equippedFrame = if (isFrame) itemId else profile.equippedFrame,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        Result.success("Berhasil dibuka & dipasang!")
+    }
+
+    suspend fun dismissFreezeBanner() = db.withTransaction {
+        val profile = db.gamificationDao().getProfileOnce() ?: return@withTransaction
+        db.gamificationDao().upsertProfile(
+            profile.copy(
+                lastFreezeBannerDismissedDate = todayIsoDate(),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
     }
 
     // --- Fresh Start (wipe all Room data atomically) ---

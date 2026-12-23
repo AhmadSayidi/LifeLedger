@@ -71,6 +71,7 @@ import com.example.ui.finance.FinanceScreen
 import com.example.ui.finance.GoalsBudgetsScreen
 import com.example.ui.finance.MonthlyReportScreen
 import com.example.ui.finance.RecurringBillsScreen
+import com.example.ui.gamification.GamificationScreen
 import com.example.ui.home.DailySummarySheet
 import com.example.ui.home.GlobalSearchSheet
 import com.example.ui.home.HomeScreen
@@ -79,6 +80,7 @@ import com.example.ui.lock.AppLockGateScreen
 import com.example.ui.settings.ManageAccountsScreen
 import com.example.ui.settings.ManageCategoriesScreen
 import com.example.ui.settings.SettingsScreen
+import com.example.ui.social.SocialScreen
 import com.example.ui.state.LifeLedgerViewModel
 import com.example.ui.theme.LifeLedgerTheme
 
@@ -101,7 +103,9 @@ private enum class OverlayRoute {
     MANAGE_CATEGORIES,
     MONTHLY_REPORT,
     GOALS_BUDGETS,
-    RECURRING_BILLS
+    RECURRING_BILLS,
+    GAMIFICATION,
+    SOCIAL
 }
 
 class MainActivity : ComponentActivity() {
@@ -201,6 +205,7 @@ private fun LifeLedgerRootScaffold(
 ) {
     val context = LocalContext.current
     val state by vm.uiState.collectAsStateWithLifecycle()
+    val socialState by vm.socialState.collectAsStateWithLifecycle()
     val pulsaImportReport by vm.pulsaImportReport.collectAsStateWithLifecycle()
     val showPulsaPriceReview by vm.showPulsaPriceReview.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -273,6 +278,8 @@ private fun LifeLedgerRootScaffold(
                     onOpenManageCategories = { overlay = OverlayRoute.MANAGE_CATEGORIES },
                     onOpenGoalsBudgets = { overlay = OverlayRoute.GOALS_BUDGETS },
                     onOpenRecurringBills = { overlay = OverlayRoute.RECURRING_BILLS },
+                    socialState = socialState,
+                    onOpenSocial = { overlay = OverlayRoute.SOCIAL },
                     modifier = Modifier.padding(innerPadding)
                 )
             }
@@ -323,6 +330,34 @@ private fun LifeLedgerRootScaffold(
                 onSaveBill = { vm.saveRecurringBill(it) },
                 onMarkPaid = { id, mk -> vm.markRecurringBillPaid(id, mk) },
                 onDeleteBill = { vm.deleteRecurringBill(it) },
+                onBack = { overlay = OverlayRoute.NONE }
+            )
+            return
+        }
+        OverlayRoute.GAMIFICATION -> {
+            GamificationScreen(
+                state = state,
+                snackbarHostState = snackbarHostState,
+                onOpenDailyChest = { vm.openDailyChest() },
+                onPurchaseOrEquip = { vm.purchaseOrEquipReward(it) },
+                onDismissFreezeBanner = { vm.dismissFreezeBanner() },
+                onOpenSocial = { overlay = OverlayRoute.SOCIAL },
+                onBack = { overlay = OverlayRoute.NONE }
+            )
+            return
+        }
+        OverlayRoute.SOCIAL -> {
+            SocialScreen(
+                state = state,
+                socialState = socialState,
+                snackbarHostState = snackbarHostState,
+                onAuthSucceeded = { vm.onSocialAuthSucceeded() },
+                onSignedOut = { vm.onSocialSignedOut() },
+                onAddFriendByCode = { code, onDone -> vm.addFriendByCode(code, onDone) },
+                onRemoveFriend = { uid -> vm.removeFriend(uid) },
+                onRefreshSocial = { vm.refreshSocialData() },
+                onUpdateDisplayName = { name -> vm.updateSocialDisplayName(name) },
+                onShowToast = { msg -> vm.showInfoToast(msg) },
                 onBack = { overlay = OverlayRoute.NONE }
             )
             return
@@ -470,7 +505,9 @@ private fun LifeLedgerRootScaffold(
                                 )
                                 vm.markNotificationDraftSaved(draft.id)
                             },
-                            onDismissDraft = { draft -> vm.dismissNotificationDraft(draft.id) }
+                            onDismissDraft = { draft -> vm.dismissNotificationDraft(draft.id) },
+                            onOpenGamification = { overlay = OverlayRoute.GAMIFICATION },
+                            onDismissFreezeBanner = { vm.dismissFreezeBanner() }
                         )
                         MainTab.FINANCE -> FinanceScreen(
                             state = state,
@@ -508,6 +545,39 @@ private fun LifeLedgerRootScaffold(
                             onExecutePulsaRebalance = { srcId, invId, persId, profit, rPct, iPct, pPct ->
                                 vm.executePulsaRebalance(srcId, invId, persId, profit, rPct, iPct, pPct)
                             },
+                            onTopUpAgen = {
+                                val accs = state.finance.accounts
+                                val sourceEwallet = accs.firstOrNull {
+                                    it.name.contains("e-wallet", true) ||
+                                        it.name.contains("dana", true) ||
+                                        it.name.contains("ovo", true) ||
+                                        it.name.contains("gopay", true) ||
+                                        it.name.contains("shopeepay", true)
+                                } ?: accs.firstOrNull { it.type == com.example.core.model.AccountType.PRIBADI }
+                                val targetAgen = accs.firstOrNull {
+                                    it.type == com.example.core.model.AccountType.BISNIS &&
+                                        (it.name.contains("agen", true) || it.name.contains("pulsa", true) || it.name.contains("server", true))
+                                } ?: accs.firstOrNull { it.type == com.example.core.model.AccountType.BISNIS }
+                                val topUpPreset = state.finance.transferPresets.firstOrNull {
+                                    it.transferLabel == com.example.core.model.TransferLabel.SUNTIK_MODAL
+                                }
+                                transactionPrefill = TransactionPrefill(
+                                    type = TransactionType.TRANSFER,
+                                    title = "Isi Saldo Agen Pulsa",
+                                    accountId = topUpPreset?.fromAccountId?.takeIf { id -> accs.any { it.id == id } } ?: sourceEwallet?.id,
+                                    toAccountId = topUpPreset?.toAccountId?.takeIf { id -> accs.any { it.id == id } } ?: targetAgen?.id,
+                                    transferLabel = com.example.core.model.TransferLabel.SUNTIK_MODAL,
+                                    adminFeeType = topUpPreset?.adminFeeType ?: "PERCENT",
+                                    adminFeeInput = if (topUpPreset != null) {
+                                        when {
+                                            topUpPreset.adminFeeValue <= 0.0 -> ""
+                                            topUpPreset.adminFeeType == "FIXED" -> topUpPreset.adminFeeValue.toLong().toString()
+                                            topUpPreset.adminFeeValue % 1.0 == 0.0 -> topUpPreset.adminFeeValue.toInt().toString()
+                                            else -> topUpPreset.adminFeeValue.toString()
+                                        }
+                                    } else "0.7"
+                                )
+                            },
                             onShowToast = { msg -> vm.showInfoToast(msg) },
                             unlockedModules = unlockedModules,
                             onUnlockModule = { key -> unlockedModules = unlockedModules + key },
@@ -534,7 +604,10 @@ private fun LifeLedgerRootScaffold(
                             },
                             onMarkVacationLeave = { isoDate, reason -> vm.markDayAsVacationLeave(isoDate, reason) },
                             onDeleteHabit = { vm.deleteHabit(it) },
-                            onDismissTip = { vm.markTooltipSeen("ACTIVITY") }
+                            onDismissTip = { vm.markTooltipSeen("ACTIVITY") },
+                            onOpenGamification = { overlay = OverlayRoute.GAMIFICATION },
+                            onOpenDailyChest = { vm.openDailyChest() },
+                            onDismissFreezeBanner = { vm.dismissFreezeBanner() }
                         )
                         MainTab.JOURNAL -> {
                             val isJournalLocked = state.prefs.lockJournal &&

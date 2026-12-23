@@ -193,6 +193,48 @@ fun LifeLedgerTheme(
                 onSecondaryContainer = Color(0xFF222629)
             )
         }
+        AccentPalette.AMETHYST -> if (darkTheme) {
+            baseScheme.copy(
+                primary = Color(0xFFE0B3F8),
+                onPrimary = Color(0xFF471663),
+                primaryContainer = Color(0xFF612B7E),
+                onPrimaryContainer = Color(0xFFF5DCFF),
+                secondary = Color(0xFFD4BADF),
+                secondaryContainer = Color(0xFF3E2D47),
+                onSecondaryContainer = Color(0xFFEEE0F5)
+            )
+        } else {
+            baseScheme.copy(
+                primary = Color(0xFF8A3FA8),
+                onPrimary = Color.White,
+                primaryContainer = Color(0xFFF2DDFB),
+                onPrimaryContainer = Color(0xFF330A47),
+                secondary = Color(0xFF72577D),
+                secondaryContainer = Color(0xFFF2E8F6),
+                onSecondaryContainer = Color(0xFF291731)
+            )
+        }
+        AccentPalette.GOLD -> if (darkTheme) {
+            baseScheme.copy(
+                primary = Color(0xFFF0C674),
+                onPrimary = Color(0xFF422C00),
+                primaryContainer = Color(0xFF5E4100),
+                onPrimaryContainer = Color(0xFFFFE1A6),
+                secondary = Color(0xFFD9C5A0),
+                secondaryContainer = Color(0xFF3D3422),
+                onSecondaryContainer = Color(0xFFF3E6CC)
+            )
+        } else {
+            baseScheme.copy(
+                primary = Color(0xFFB07D2B),
+                onPrimary = Color.White,
+                primaryContainer = Color(0xFFFBE9C6),
+                onPrimaryContainer = Color(0xFF3B2600),
+                secondary = Color(0xFF766242),
+                secondaryContainer = Color(0xFFF4ECDE),
+                onSecondaryContainer = Color(0xFF2B200E)
+            )
+        }
     }
     val semanticColors = if (darkTheme) DarkSemanticColors else LightSemanticColors
     val currentDensity = LocalDensity.current

@@ -1,0 +1,72 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil akun privat milik pengguna (hanya dapat dibaca & diubah oleh pemilik). Berisi email serta ringkasan gamifikasi non-finansial.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID pemilik profil (immutable)." },
+        "displayName": { "type": "string", "description": "Nama tampilan pengguna (1..60 karakter)." },
+        "email": { "type": "string", "description": "Email akun Google pengguna (opsional, PII privat)." },
+        "friendCode": { "type": "string", "description": "Kode unik teman format LL-XXXXXX (immutable)." },
+        "level": { "type": "integer", "description": "Level gamifikasi lokal (1..999)." },
+        "totalXp": { "type": "integer", "description": "Total XP gamifikasi lokal." },
+        "weeklyXp": { "type": "integer", "description": "XP minggu berjalan untuk leaderboard." },
+        "currentStreak": { "type": "integer", "description": "Streak harian aktif saat ini." },
+        "weekKey": { "type": "string", "description": "Kunci minggu ISO (contoh: 2026-W52)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Waktu dibuat (FieldValue.serverTimestamp(), immutable)." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Waktu sinkronisasi terakhir (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "displayName", "friendCode", "level", "totalXp", "weeklyXp", "currentStreak", "weekKey", "createdAt", "updatedAt"]
+    },
+    "FriendEntry": {
+      "title": "FriendEntry",
+      "description": "Relasi teman yang disimpan pada subkoleksi privat milik pemilik. Tidak berisi email maupun data keuangan.",
+      "type": "object",
+      "properties": {
+        "friendUid": { "type": "string", "description": "Firebase Auth UID teman (immutable, bukan diri sendiri)." },
+        "friendCode": { "type": "string", "description": "Kode unik teman format LL-XXXXXX (immutable)." },
+        "displayName": { "type": "string", "description": "Nama tampilan teman (snapshot cache offline)." },
+        "level": { "type": "integer", "description": "Level teman (snapshot cache offline)." },
+        "totalXp": { "type": "integer", "description": "Total XP teman (snapshot cache offline)." },
+        "weeklyXp": { "type": "integer", "description": "XP mingguan teman (snapshot cache offline)." },
+        "currentStreak": { "type": "integer", "description": "Streak harian teman (snapshot cache offline)." },
+        "weekKey": { "type": "string", "description": "Kunci minggu ISO untuk validasi weeklyXp." },
+        "addedAt": { "type": "string", "format": "date-time", "description": "Waktu ditambahkan (FieldValue.serverTimestamp(), immutable)." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Waktu cache diperbarui (FieldValue.serverTimestamp())." }
+      },
+      "required": ["friendUid", "friendCode", "displayName", "level", "totalXp", "weeklyXp", "currentStreak", "weekKey", "addedAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Kartu publik non-PII yang diakses khusus menggunakan exact friendCode (tanpa email, tanpa saldo/transaksi/omzet pulsa).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID pemilik kartu publik (immutable)." },
+        "friendCode": { "type": "string", "description": "Kode unik teman dan document ID (immutable)." },
+        "displayName": { "type": "string", "description": "Nama tampilan publik." },
+        "level": { "type": "integer", "description": "Level gamifikasi saat ini." },
+        "totalXp": { "type": "integer", "description": "Total XP gamifikasi." },
+        "weeklyXp": { "type": "integer", "description": "XP minggu berjalan." },
+        "currentStreak": { "type": "integer", "description": "Streak harian aktif." },
+        "weekKey": { "type": "string", "description": "Kunci minggu ISO (contoh: 2026-W52)." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Waktu pembaruan terakhir (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "friendCode", "displayName", "level", "totalXp", "weeklyXp", "currentStreak", "weekKey", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Dokumen akun privat pengguna (akses khusus pemilik)."
+    },
+    "/users/{userId}/friends/{friendUid}": {
+      "schema": { "$ref": "#/entities/FriendEntry" },
+      "description": "Daftar teman terhubung milik pengguna (akses khusus pemilik)."
+    },
+    "/public_profiles/{friendCode}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Kartu profil publik non-PII untuk pencarian tepat berdasarkan kode teman dan pembaruan leaderboard."
+    }
+  }
+}

@@ -9,7 +9,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,8 +25,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccessTime
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoGraph
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CameraAlt
@@ -116,6 +120,10 @@ data class TransactionPrefill(
     val amount: Long = 0L,
     val title: String = "",
     val accountId: Long? = null,
+    val toAccountId: Long? = null,
+    val transferLabel: TransferLabel? = null,
+    val adminFeeType: String? = null,
+    val adminFeeInput: String? = null,
     val note: String = ""
 )
 
@@ -248,7 +256,7 @@ private fun QuickActionTile(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun TransactionForm(
     state: MainUiState,
@@ -261,7 +269,7 @@ private fun TransactionForm(
     val scope = rememberCoroutineScope()
     val accounts = state.finance.accounts
     var type by remember(editing?.id, prefill) { mutableStateOf(editing?.type ?: prefill?.type ?: TransactionType.PENGELUARAN) }
-    var transferLabel by remember(editing?.id) { mutableStateOf(editing?.transferLabel ?: TransferLabel.NORMAL) }
+    var transferLabel by remember(editing?.id, prefill) { mutableStateOf(editing?.transferLabel ?: prefill?.transferLabel ?: TransferLabel.NORMAL) }
     var title by remember(editing?.id, prefill) { mutableStateOf(editing?.title ?: prefill?.title.orEmpty()) }
     var expression by remember(editing?.id, prefill) {
         mutableStateOf(
@@ -333,26 +341,33 @@ private fun TransactionForm(
     var accountId by remember(editing?.id, prefill) {
         mutableLongStateOf(editing?.accountId ?: prefill?.accountId ?: accounts.firstOrNull()?.id ?: 0L)
     }
-    var toAccountId by remember(editing?.id) {
-        mutableLongStateOf(editing?.toAccountId ?: accounts.getOrNull(1)?.id ?: accounts.firstOrNull()?.id ?: 0L)
+    var toAccountId by remember(editing?.id, prefill) {
+        mutableLongStateOf(editing?.toAccountId ?: prefill?.toAccountId ?: accounts.getOrNull(1)?.id ?: accounts.firstOrNull()?.id ?: 0L)
     }
 
-    var adminFeeType by remember(editing?.id) {
-        mutableStateOf(editing?.adminFeeType ?: "FIXED")
+    var adminFeeType by remember(editing?.id, prefill) {
+        mutableStateOf(editing?.adminFeeType ?: prefill?.adminFeeType ?: "FIXED")
     }
-    var adminFeeInput by remember(editing?.id) {
+    var adminFeeInput by remember(editing?.id, prefill) {
         mutableStateOf(
             when {
-                editing == null -> ""
-                editing.adminFeeType == "PERCENT" && editing.adminFeeRate > 0.0 -> {
-                    val r = editing.adminFeeRate
-                    if (r % 1.0 == 0.0) r.toInt().toString() else r.toString()
+                editing != null -> {
+                    when {
+                        editing.adminFeeType == "PERCENT" && editing.adminFeeRate > 0.0 -> {
+                            val r = editing.adminFeeRate
+                            if (r % 1.0 == 0.0) r.toInt().toString() else r.toString()
+                        }
+                        editing.adminFeeAmount > 0L -> editing.adminFeeAmount.toString()
+                        else -> ""
+                    }
                 }
-                editing.adminFeeAmount > 0L -> editing.adminFeeAmount.toString()
+                prefill?.adminFeeInput != null -> prefill.adminFeeInput
                 else -> ""
             }
         )
     }
+    var showPresetManager by remember { mutableStateOf(false) }
+    var editingPresetTarget by remember { mutableStateOf<com.example.data.local.entity.TransferPresetEntity?>(null) }
 
     val filteredCats = state.finance.categories.filter {
         when (type) {
@@ -413,24 +428,105 @@ private fun TransactionForm(
                 )
             }
         }
-        androidx.compose.material3.FilledTonalButton(
-            onClick = {
-                transferLabel = TransferLabel.SUNTIK_MODAL
-                val personalAcc = accounts.firstOrNull { it.type == AccountType.PRIBADI }
-                val businessAcc = accounts.firstOrNull { it.type == AccountType.BISNIS }
-                if (personalAcc != null) accountId = personalAcc.id
-                if (businessAcc != null) toAccountId = businessAcc.id
-                adminFeeType = "PERCENT"
-                adminFeeInput = "0.07"
-                if (title.isBlank()) title = "Top-Up Agen Pulsa"
-            },
+        val presets = state.finance.transferPresets
+        Text("Preset Transfer (tahan untuk edit)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("tx_preset_topup_pulsa")
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Preset: Top-Up Agen Pulsa (+ ADM 0.07%)")
+            presets.forEach { preset ->
+                val badge = formatAdminFeeBadge(preset.adminFeeType, preset.adminFeeValue)
+                val labelText = if (preset.name.contains("%") || preset.name.contains("Rp") || preset.adminFeeValue <= 0.0) {
+                    preset.name
+                } else {
+                    "${preset.name} ($badge)"
+                }
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .combinedClickable(
+                            onClick = {
+                                transferLabel = preset.transferLabel
+                                val personalAcc = accounts.firstOrNull {
+                                    it.name.contains("e-wallet", true) || it.name.contains("dana", true) ||
+                                        it.name.contains("ovo", true) || it.name.contains("gopay", true)
+                                } ?: accounts.firstOrNull { it.type == AccountType.PRIBADI }
+                                val businessAcc = accounts.firstOrNull {
+                                    it.type == AccountType.BISNIS &&
+                                        (it.name.contains("agen", true) || it.name.contains("server", true) || it.name.contains("pulsa", true))
+                                } ?: accounts.firstOrNull { it.type == AccountType.BISNIS }
+
+                                if (preset.fromAccountId != null && accounts.any { it.id == preset.fromAccountId }) {
+                                    accountId = preset.fromAccountId
+                                } else if (preset.transferLabel == TransferLabel.SUNTIK_MODAL && personalAcc != null) {
+                                    accountId = personalAcc.id
+                                } else if (preset.transferLabel == TransferLabel.TARIK_UNTUNG && businessAcc != null) {
+                                    accountId = businessAcc.id
+                                }
+
+                                if (preset.toAccountId != null && accounts.any { it.id == preset.toAccountId }) {
+                                    toAccountId = preset.toAccountId
+                                } else if (preset.transferLabel == TransferLabel.SUNTIK_MODAL && businessAcc != null) {
+                                    toAccountId = businessAcc.id
+                                } else if (preset.transferLabel == TransferLabel.TARIK_UNTUNG && personalAcc != null) {
+                                    toAccountId = personalAcc.id
+                                }
+
+                                adminFeeType = preset.adminFeeType
+                                adminFeeInput = when {
+                                    preset.adminFeeValue <= 0.0 -> ""
+                                    preset.adminFeeType == "FIXED" -> preset.adminFeeValue.toLong().toString()
+                                    preset.adminFeeValue % 1.0 == 0.0 -> preset.adminFeeValue.toInt().toString()
+                                    else -> preset.adminFeeValue.toString()
+                                }
+                                if (title.isBlank()) title = preset.name.substringBefore(" (").trim()
+                            },
+                            onLongClick = {
+                                editingPresetTarget = preset
+                                showPresetManager = true
+                            }
+                        )
+                        .testTag("tx_preset_chip_${preset.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.PhoneAndroid,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            text = labelText,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            OutlinedButton(
+                onClick = {
+                    editingPresetTarget = null
+                    showPresetManager = true
+                },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("tx_preset_manage_btn")
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Tambah / Kelola Preset", maxLines = 1)
+            }
         }
     }
 
@@ -814,22 +910,55 @@ private fun TransactionForm(
             }
         )
     }
+
+    if (showPresetManager) {
+        TransferPresetManagerDialog(
+            presets = state.finance.transferPresets,
+            accounts = accounts,
+            initialEditing = editingPresetTarget,
+            onSave = { vm.saveTransferPreset(it) },
+            onDelete = { vm.deleteTransferPreset(it) },
+            onDismiss = {
+                showPresetManager = false
+                editingPresetTarget = null
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PulsaForm(state: MainUiState, vm: LifeLedgerViewModel, onDone: () -> Unit) {
+    val accounts = state.finance.accounts
+    val businessAccounts = remember(accounts) {
+        accounts.filter { it.type == AccountType.BISNIS }.ifEmpty { accounts }
+    }
+    val defaultBizId = remember(businessAccounts) {
+        businessAccounts.firstOrNull {
+            it.name.contains("agen", true) || it.name.contains("pulsa", true) || it.name.contains("server", true)
+        }?.id ?: businessAccounts.firstOrNull()?.id
+    }
+    val defaultReceiveId = remember(accounts) {
+        accounts.firstOrNull {
+            it.type == AccountType.PRIBADI && (it.name.contains("tunai", true) || it.name.contains("cash", true))
+        }?.id ?: accounts.firstOrNull { it.type == AccountType.PRIBADI }?.id ?: accounts.firstOrNull()?.id
+    }
+
     var externalId by remember { mutableStateOf("") }
     var product by remember { mutableStateOf("") }
     var provider by remember { mutableStateOf("Telkomsel") }
     var nominal by remember { mutableStateOf("") }
     var customerId by remember { mutableStateOf("") }
+    var buyerName by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var priceText by remember { mutableStateOf("") }
     var costText by remember { mutableStateOf("") }
     var payment by remember { mutableStateOf("Tunai") }
     var status by remember { mutableStateOf("Sukses") }
-    val businessAccountId = state.finance.accounts.firstOrNull { it.type == AccountType.BISNIS }?.id
+    var paymentStatus by remember { mutableStateOf("LUNAS") } // LUNAS or KASBON
+    var sourceAccountId by remember(defaultBizId) { mutableStateOf(defaultBizId) }
+    var receiveAccountId by remember(defaultReceiveId) { mutableStateOf(defaultReceiveId) }
+    val isKasbon = paymentStatus == "KASBON"
 
     OutlinedTextField(value = externalId, onValueChange = { externalId = it }, label = { Text("ID Transaksi (opsional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(value = product, onValueChange = { product = it }, label = { Text("Produk (mis. Telkomsel Data 15GB)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -845,25 +974,98 @@ private fun PulsaForm(state: MainUiState, vm: LifeLedgerViewModel, onDone: () ->
         OutlinedTextField(value = priceText, onValueChange = { priceText = it.filter(Char::isDigit) }, label = { Text("Harga Jual (Rp)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
         OutlinedTextField(value = costText, onValueChange = { costText = it.filter(Char::isDigit) }, label = { Text("Modal (opsional)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
     }
-    Text("Pembayaran & Status", style = MaterialTheme.typography.labelMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf("Tunai", "QRIS", "Transfer").forEach { m ->
-            FilterChip(selected = payment == m, onClick = { payment = m }, label = { Text(m) })
-        }
-    }
+
+    Text("Status Transaksi Agen", style = MaterialTheme.typography.labelMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf("Sukses", "Pending", "Gagal").forEach { st ->
             FilterChip(selected = status == st, onClick = { status = st }, label = { Text(st) })
         }
     }
+
+    if (businessAccounts.isNotEmpty()) {
+        Text("Potong Modal dari Rekening Bisnis", style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            businessAccounts.forEach { acc ->
+                FilterChip(
+                    selected = sourceAccountId == acc.id,
+                    onClick = { sourceAccountId = acc.id },
+                    label = { Text(acc.name) }
+                )
+            }
+        }
+    }
+
+    Text("Status Pembayaran Pembeli", style = MaterialTheme.typography.labelMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(
+            selected = !isKasbon,
+            onClick = { paymentStatus = "LUNAS" },
+            label = { Text("Lunas") },
+            modifier = Modifier.testTag("pulsa_pay_status_lunas")
+        )
+        FilterChip(
+            selected = isKasbon,
+            onClick = { paymentStatus = "KASBON" },
+            label = { Text("Kasbon / Belum Lunas") },
+            modifier = Modifier.testTag("pulsa_pay_status_kasbon")
+        )
+    }
+
+    if (isKasbon) {
+        OutlinedTextField(
+            value = buyerName,
+            onValueChange = { buyerName = it },
+            label = { Text("Nama Pembeli (opsional)") },
+            placeholder = { Text("Otomatis masuk ke Piutang") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("pulsa_buyer_name_input")
+        )
+        Text(
+            "Saat disimpan dengan status Sukses, modal otomatis terpotong dari rekening Bisnis dan harga jual otomatis tercatat di tab Hutang/Piutang (Piutang).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    } else {
+        Text("Metode Pembayaran & Rekening Penerima", style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("Tunai", "QRIS", "Transfer").forEach { m ->
+                FilterChip(selected = payment == m, onClick = { payment = m }, label = { Text(m) })
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            accounts.forEach { acc ->
+                FilterChip(
+                    selected = receiveAccountId == acc.id,
+                    onClick = { receiveAccountId = acc.id },
+                    label = { Text(acc.name) }
+                )
+            }
+        }
+    }
+
     val price = priceText.toLongOrNull() ?: 0L
     Button(
         onClick = {
-            vm.savePulsa(externalId, product, provider, nominal, customerId, phone, price, costText.toLongOrNull(), payment, status, businessAccountId)
+            vm.savePulsa(
+                externalId = externalId,
+                product = product,
+                provider = provider,
+                nominal = nominal,
+                customerId = customerId,
+                phoneNumber = phone,
+                price = price,
+                costPrice = costText.toLongOrNull(),
+                paymentMethod = if (isKasbon) "Kasbon" else payment,
+                status = status,
+                accountId = sourceAccountId,
+                buyerName = buyerName,
+                paymentStatus = paymentStatus,
+                receiveAccountId = if (isKasbon) null else receiveAccountId
+            )
             onDone()
         },
         enabled = product.isNotBlank() && price > 0L,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().testTag("pulsa_save_btn")
     ) { Text("Simpan Transaksi Pulsa") }
 }
 

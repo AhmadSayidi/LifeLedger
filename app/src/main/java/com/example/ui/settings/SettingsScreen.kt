@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Restore
@@ -74,6 +75,7 @@ import com.example.ui.components.IconCircleBadge
 import com.example.ui.components.LedgerCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.finance.WishlistCalculatorDialog
+import com.example.data.social.SocialUiState
 import com.example.ui.state.LifeLedgerViewModel
 import com.example.ui.state.MainUiState
 
@@ -87,6 +89,8 @@ fun SettingsScreen(
     onOpenManageCategories: () -> Unit,
     onOpenGoalsBudgets: () -> Unit,
     onOpenRecurringBills: () -> Unit,
+    socialState: SocialUiState = SocialUiState(),
+    onOpenSocial: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -141,6 +145,53 @@ fun SettingsScreen(
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali")
                     }
                     Text("Pengaturan", style = MaterialTheme.typography.headlineSmall)
+                }
+            }
+
+            // Account & Online Social (Optional Hybrid Mode)
+            item { SectionHeader(title = "Akun & Sosial (Opsional)") }
+            item {
+                LedgerCard(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        IconCircleBadge(
+                            icon = Icons.Outlined.Group,
+                            contentDescription = "Akun & Sosial",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (socialState.isSignedIn) {
+                                    socialState.displayName.ifBlank { "Akun Google Terhubung" }
+                                } else {
+                                    "Mode Tamu (Offline)"
+                                },
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = if (socialState.isSignedIn) {
+                                    "Kode: ${socialState.friendCode.ifBlank { "Menyiapkan..." }} • Data keuangan tetap lokal"
+                                } else {
+                                    "Masuk Google untuk Kode Teman & Leaderboard XP. Keuangan tetap 100% lokal."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = onOpenSocial,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_open_social_button")
+                    ) {
+                        Text(if (socialState.isSignedIn) "Buka Teman & Leaderboard" else "Masuk / Kelola Akun Sosial")
+                    }
                 }
             }
 

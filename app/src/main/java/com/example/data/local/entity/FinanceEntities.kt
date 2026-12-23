@@ -130,7 +130,13 @@ data class PulsaTransactionEntity(
     val accountId: Long? = null,
     val importBatchId: String? = null,
     val source: PulsaSource = PulsaSource.MANUAL,
-    val note: String = ""
+    val note: String = "",
+    val buyerName: String = "",
+    val paymentStatus: String = "LUNAS", // "LUNAS" or "KASBON"
+    val receiveAccountId: Long? = null,
+    val modalTransactionId: Long? = null,
+    val incomeTransactionId: Long? = null,
+    val linkedDebtId: Long? = null
 )
 
 @Entity(
@@ -157,7 +163,8 @@ data class DebtEntity(
     val note: String = "",
     val phoneNumber: String = "", // Used for PIUTANG (sanitized Indonesian format)
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val linkedPulsaId: Long? = null
 )
 
 @Entity(
@@ -206,3 +213,17 @@ data class DebtPaymentEntity(
     val note: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "transfer_presets")
+data class TransferPresetEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val transferLabel: TransferLabel = TransferLabel.SUNTIK_MODAL,
+    val fromAccountId: Long? = null,
+    val toAccountId: Long? = null,
+    val adminFeeType: String = "PERCENT", // "FIXED" or "PERCENT"
+    val adminFeeValue: Double = 0.0,
+    val sortOrder: Int = 0,
+    val createdAt: Long = System.currentTimeMillis()
+)
+

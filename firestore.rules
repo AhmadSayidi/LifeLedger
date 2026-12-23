@@ -1,0 +1,184 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidFriendCode(code) {
+      return code is string &&
+        code.matches('^LL-[A-Z0-9]{4,8}$');
+    }
+
+    function isValidWeekKey(wk) {
+      return wk is string &&
+        wk.size() >= 6 &&
+        wk.size() <= 10 &&
+        wk.matches('^\\d{4}-W\\d{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Validation Blueprints (NO financial / balance / pulsa fields permitted) ---
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 120)) &&
+        isValidFriendCode(data.friendCode) &&
+        data.level is int && data.level >= 1 && data.level <= 999 &&
+        data.totalXp is int && data.totalXp >= 0 && data.totalXp <= 100000000 &&
+        data.weeklyXp is int && data.weeklyXp >= 0 && data.weeklyXp <= 10000000 &&
+        data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 100000 &&
+        isValidWeekKey(data.weekKey) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFriendEntry(data, userId, friendUid) {
+      return data.friendUid is string && data.friendUid == friendUid && data.friendUid != userId &&
+        isValidFriendCode(data.friendCode) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.level is int && data.level >= 1 && data.level <= 999 &&
+        data.totalXp is int && data.totalXp >= 0 && data.totalXp <= 100000000 &&
+        data.weeklyXp is int && data.weeklyXp >= 0 && data.weeklyXp <= 10000000 &&
+        data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 100000 &&
+        isValidWeekKey(data.weekKey) &&
+        data.addedAt is timestamp && data.addedAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPublicProfile(data, friendCode) {
+      return data.userId is string && isValidId(data.userId) &&
+        data.friendCode is string && data.friendCode == friendCode && isValidFriendCode(friendCode) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.level is int && data.level >= 1 && data.level <= 999 &&
+        data.totalXp is int && data.totalXp >= 0 && data.totalXp <= 100000000 &&
+        data.weeklyXp is int && data.weeklyXp >= 0 && data.weeklyXp <= 10000000 &&
+        data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 100000 &&
+        isValidWeekKey(data.weekKey) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 1. Private user profile (contains PII email -> strictly owner-only)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        incoming().keys().hasAll([
+          'userId', 'displayName', 'friendCode', 'level', 'totalXp',
+          'weeklyXp', 'currentStreak', 'weekKey', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'email', 'friendCode', 'level', 'totalXp',
+          'weeklyXp', 'currentStreak', 'weekKey', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isValidUserProfile(incoming(), userId) &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        incoming().userId == existing().userId &&
+        incoming().friendCode == existing().friendCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'level', 'totalXp', 'weeklyXp',
+          'currentStreak', 'weekKey', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // 2. Owner-scoped friends subcollection (NO PII, NO financial data)
+      match /friends/{friendUid} {
+        allow get: if isValidId(userId) && isValidId(friendUid) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isValidId(userId) &&
+          isValidId(friendUid) &&
+          isOwner(userId) &&
+          incoming().keys().hasAll([
+            'friendUid', 'friendCode', 'displayName', 'level', 'totalXp',
+            'weeklyXp', 'currentStreak', 'weekKey', 'addedAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'friendUid', 'friendCode', 'displayName', 'level', 'totalXp',
+            'weeklyXp', 'currentStreak', 'weekKey', 'addedAt', 'updatedAt'
+          ]) &&
+          isValidFriendEntry(incoming(), userId, friendUid) &&
+          exists(/databases/$(database)/documents/public_profiles/$(incoming().friendCode));
+
+        allow update: if isValidFriendEntry(incoming(), userId, friendUid) &&
+          isValidId(userId) &&
+          isValidId(friendUid) &&
+          isOwner(userId) &&
+          incoming().friendUid == existing().friendUid &&
+          incoming().friendCode == existing().friendCode &&
+          incoming().addedAt == existing().addedAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'level', 'totalXp', 'weeklyXp', 'currentStreak', 'weekKey', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(friendUid) && isOwner(userId);
+      }
+    }
+
+    // 3. Public non-PII friend cards (lookup by exact friendCode only; NO user scraping)
+    match /public_profiles/{friendCode} {
+      allow get: if isSignedIn() && isValidFriendCode(friendCode);
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidFriendCode(friendCode) &&
+        incoming().userId == request.auth.uid &&
+        incoming().keys().hasAll([
+          'userId', 'friendCode', 'displayName', 'level', 'totalXp',
+          'weeklyXp', 'currentStreak', 'weekKey', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'friendCode', 'displayName', 'level', 'totalXp',
+          'weeklyXp', 'currentStreak', 'weekKey', 'updatedAt'
+        ]) &&
+        isValidPublicProfile(incoming(), friendCode);
+
+      allow update: if isValidPublicProfile(incoming(), friendCode) &&
+        isSignedIn() &&
+        isValidFriendCode(friendCode) &&
+        existing().userId == request.auth.uid &&
+        incoming().userId == existing().userId &&
+        incoming().friendCode == existing().friendCode &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'level', 'totalXp', 'weeklyXp', 'currentStreak', 'weekKey', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() &&
+        isValidFriendCode(friendCode) &&
+        existing().userId == request.auth.uid;
+    }
+  }
+}
