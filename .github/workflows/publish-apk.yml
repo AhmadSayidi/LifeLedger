@@ -7,6 +7,7 @@ on:
       - master
     paths:
       - apk-distribution/app-debug.apk
+      - apk-distribution/app-debug.apk.part-*
       - apk-distribution/app-debug.apk.sha256
   workflow_dispatch:
 
@@ -26,35 +27,56 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate pre-built APK and SHA-256 checksum
+      - name: Reconstruct and validate pre-built APK and SHA-256 checksum
         id: validate
         shell: bash
         run: |
           set -euo pipefail
 
-          APK_FILE="apk-distribution/app-debug.apk"
           SUM_FILE="apk-distribution/app-debug.apk.sha256"
-
-          if [ ! -s "$APK_FILE" ]; then
-            echo "::error::Pre-built APK is missing or empty: $APK_FILE"
-            exit 1
-          fi
+          OUT_DIR="${RUNNER_TEMP}/apk-release"
+          APK_OUT="${OUT_DIR}/app-debug.apk"
+          mkdir -p "$OUT_DIR"
 
           if [ ! -s "$SUM_FILE" ]; then
             echo "::error::Checksum file is missing or empty: $SUM_FILE"
             exit 1
           fi
 
+          shopt -s nullglob
+          PARTS=(apk-distribution/app-debug.apk.part-*)
+          shopt -u nullglob
+
+          if [ ${#PARTS[@]} -gt 0 ]; then
+            echo "Reconstructing app-debug.apk from ${#PARTS[@]} parts..."
+            IFS=$'\n' SORTED_PARTS=($(printf '%s\n' "${PARTS[@]}" | LC_ALL=C sort))
+            unset IFS
+            cat "${SORTED_PARTS[@]}" > "$APK_OUT"
+          elif [ -s "apk-distribution/app-debug.apk" ]; then
+            cp "apk-distribution/app-debug.apk" "$APK_OUT"
+          else
+            echo "::error::No pre-built APK or APK parts found in apk-distribution/"
+            exit 1
+          fi
+
+          if [ ! -s "$APK_OUT" ]; then
+            echo "::error::Reconstructed APK is empty: $APK_OUT"
+            exit 1
+          fi
+
+          cp "$SUM_FILE" "${OUT_DIR}/app-debug.apk.sha256"
+
           echo "Verifying SHA-256 checksum..."
-          (cd apk-distribution && sha256sum -c app-debug.apk.sha256)
+          (cd "$OUT_DIR" && sha256sum -c app-debug.apk.sha256)
 
           echo "Verifying APK archive integrity..."
-          unzip -tq "$APK_FILE"
+          unzip -tq "$APK_OUT"
 
-          APK_BYTES=$(stat -c '%s' "$APK_FILE")
-          APK_HUMAN=$(du -h "$APK_FILE" | awk '{print $1}')
-          APK_SHA256=$(sha256sum "$APK_FILE" | awk '{print $1}')
+          APK_BYTES=$(stat -c '%s' "$APK_OUT")
+          APK_HUMAN=$(du -h "$APK_OUT" | awk '{print $1}')
+          APK_SHA256=$(sha256sum "$APK_OUT" | awk '{print $1}')
 
+          echo "apk_path=$APK_OUT" >> "$GITHUB_OUTPUT"
           echo "apk_bytes=$APK_BYTES" >> "$GITHUB_OUTPUT"
           echo "apk_human=$APK_HUMAN" >> "$GITHUB_OUTPUT"
           echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
@@ -70,6 +92,7 @@ jobs:
           set -euo pipefail
 
           TAG="debug-apk-build-${{ github.run_number }}-${{ github.run_attempt }}"
+          APK_PATH="${{ steps.validate.outputs.apk_path }}"
           APK_BYTES="${{ steps.validate.outputs.apk_bytes }}"
           APK_HUMAN="${{ steps.validate.outputs.apk_human }}"
           APK_SHA256="${{ steps.validate.outputs.apk_sha256 }}"
@@ -81,11 +104,11 @@ jobs:
           - Size: ${APK_HUMAN} (${APK_BYTES} bytes)
           - SHA-256: \`${APK_SHA256}\`
 
-          *Note: GitHub Actions only validates and publishes this pre-built APK without recompiling.*
+          *Note: GitHub Actions only reconstructs, validates, and publishes this pre-built APK without recompiling.*
           EOF
           )
 
-          gh release create "$TAG" "apk-distribution/app-debug.apk" \
+          gh release create "$TAG" "$APK_PATH" \
             --title "${APP_NAME} Debug APK (${TAG})" \
             --notes "$NOTES" \
             --latest
