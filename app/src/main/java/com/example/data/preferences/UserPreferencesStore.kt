@@ -44,8 +44,23 @@ data class UserPreferences(
     val dailySummaryNotifEnabled: Boolean = false,
     val minimalWidgetEnabled: Boolean = false,
     val wishlistCalcEnabled: Boolean = false,
-    val backupShareSheetEnabled: Boolean = false
+    val backupShareSheetEnabled: Boolean = false,
+    val notifAutoDetectEnabled: Boolean = false,
+    val notifAllowedPackagesCsv: String = DEFAULT_NOTIF_PACKAGES_CSV,
+    val modulePulsaEnabled: Boolean = true,
+    val moduleInvestmentsEnabled: Boolean = true,
+    val onboardingCompleted: Boolean = false,
+    val paydayCycleStartDay: Int = 1,
+    val nightTxReminderEnabled: Boolean = false,
+    val nightTxReminderTime: String = "20:30",
+    val freshStartCompleted: Boolean = false,
+    val tooltipFinanceSeen: Boolean = false,
+    val tooltipActivitySeen: Boolean = false,
+    val tooltipJournalSeen: Boolean = false
 )
+
+const val DEFAULT_NOTIF_PACKAGES_CSV =
+    "com.bca,id.bmri.livin,id.co.bri.brimo,src.com.bni,com.jago.digitalBanking,id.co.bankbkemobile.digitalbank,com.gojek.app,ovo.id,id.dana,com.shopee.id"
 
 class UserPreferencesStore(private val context: Context) {
     private object Keys {
@@ -75,6 +90,18 @@ class UserPreferencesStore(private val context: Context) {
         val MINIMAL_WIDGET_ENABLED = booleanPreferencesKey("minimal_widget_enabled")
         val WISHLIST_CALC_ENABLED = booleanPreferencesKey("wishlist_calc_enabled")
         val BACKUP_SHARE_SHEET_ENABLED = booleanPreferencesKey("backup_share_sheet_enabled")
+        val NOTIF_AUTO_DETECT_ENABLED = booleanPreferencesKey("notif_auto_detect_enabled")
+        val NOTIF_ALLOWED_PACKAGES_CSV = stringPreferencesKey("notif_allowed_packages_csv")
+        val MODULE_PULSA_ENABLED = booleanPreferencesKey("module_pulsa_enabled")
+        val MODULE_INVESTMENTS_ENABLED = booleanPreferencesKey("module_investments_enabled")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val PAYDAY_CYCLE_START_DAY = androidx.datastore.preferences.core.intPreferencesKey("payday_cycle_start_day")
+        val NIGHT_TX_REMINDER_ENABLED = booleanPreferencesKey("night_tx_reminder_enabled")
+        val NIGHT_TX_REMINDER_TIME = stringPreferencesKey("night_tx_reminder_time")
+        val FRESH_START_COMPLETED = booleanPreferencesKey("fresh_start_completed")
+        val TOOLTIP_FINANCE_SEEN = booleanPreferencesKey("tooltip_finance_seen")
+        val TOOLTIP_ACTIVITY_SEEN = booleanPreferencesKey("tooltip_activity_seen")
+        val TOOLTIP_JOURNAL_SEEN = booleanPreferencesKey("tooltip_journal_seen")
     }
 
     val preferences: Flow<UserPreferences> = context.lifeLedgerDataStore.data.map { prefs ->
@@ -106,7 +133,19 @@ class UserPreferencesStore(private val context: Context) {
             dailySummaryNotifEnabled = prefs[Keys.DAILY_SUMMARY_NOTIF] ?: false,
             minimalWidgetEnabled = prefs[Keys.MINIMAL_WIDGET_ENABLED] ?: false,
             wishlistCalcEnabled = prefs[Keys.WISHLIST_CALC_ENABLED] ?: false,
-            backupShareSheetEnabled = prefs[Keys.BACKUP_SHARE_SHEET_ENABLED] ?: false
+            backupShareSheetEnabled = prefs[Keys.BACKUP_SHARE_SHEET_ENABLED] ?: false,
+            notifAutoDetectEnabled = prefs[Keys.NOTIF_AUTO_DETECT_ENABLED] ?: false,
+            notifAllowedPackagesCsv = prefs[Keys.NOTIF_ALLOWED_PACKAGES_CSV] ?: DEFAULT_NOTIF_PACKAGES_CSV,
+            modulePulsaEnabled = prefs[Keys.MODULE_PULSA_ENABLED] ?: true,
+            moduleInvestmentsEnabled = prefs[Keys.MODULE_INVESTMENTS_ENABLED] ?: true,
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            paydayCycleStartDay = (prefs[Keys.PAYDAY_CYCLE_START_DAY] ?: 1).coerceIn(1, 28),
+            nightTxReminderEnabled = prefs[Keys.NIGHT_TX_REMINDER_ENABLED] ?: false,
+            nightTxReminderTime = prefs[Keys.NIGHT_TX_REMINDER_TIME] ?: "20:30",
+            freshStartCompleted = prefs[Keys.FRESH_START_COMPLETED] ?: false,
+            tooltipFinanceSeen = prefs[Keys.TOOLTIP_FINANCE_SEEN] ?: false,
+            tooltipActivitySeen = prefs[Keys.TOOLTIP_ACTIVITY_SEEN] ?: false,
+            tooltipJournalSeen = prefs[Keys.TOOLTIP_JOURNAL_SEEN] ?: false
         )
     }
 
@@ -224,5 +263,59 @@ class UserPreferencesStore(private val context: Context) {
 
     suspend fun setBackupShareSheetEnabled(enabled: Boolean) {
         context.lifeLedgerDataStore.edit { it[Keys.BACKUP_SHARE_SHEET_ENABLED] = enabled }
+    }
+
+    suspend fun setNotifAutoDetectEnabled(enabled: Boolean) {
+        context.lifeLedgerDataStore.edit { it[Keys.NOTIF_AUTO_DETECT_ENABLED] = enabled }
+    }
+
+    suspend fun setNotifAllowedPackagesCsv(csv: String) {
+        context.lifeLedgerDataStore.edit { it[Keys.NOTIF_ALLOWED_PACKAGES_CSV] = csv }
+    }
+
+    suspend fun setModulePulsaEnabled(enabled: Boolean) {
+        context.lifeLedgerDataStore.edit { it[Keys.MODULE_PULSA_ENABLED] = enabled }
+    }
+
+    suspend fun setModuleInvestmentsEnabled(enabled: Boolean) {
+        context.lifeLedgerDataStore.edit { it[Keys.MODULE_INVESTMENTS_ENABLED] = enabled }
+    }
+
+    suspend fun setOnboardingCompleted(
+        pulsaEnabled: Boolean,
+        investmentsEnabled: Boolean
+    ) {
+        context.lifeLedgerDataStore.edit {
+            it[Keys.MODULE_PULSA_ENABLED] = pulsaEnabled
+            it[Keys.MODULE_INVESTMENTS_ENABLED] = investmentsEnabled
+            it[Keys.ONBOARDING_COMPLETED] = true
+        }
+    }
+
+    suspend fun setPaydayCycleStartDay(day: Int) {
+        context.lifeLedgerDataStore.edit {
+            it[Keys.PAYDAY_CYCLE_START_DAY] = day.coerceIn(1, 28)
+        }
+    }
+
+    suspend fun setNightTxReminder(enabled: Boolean, timeHm: String? = null) {
+        context.lifeLedgerDataStore.edit {
+            it[Keys.NIGHT_TX_REMINDER_ENABLED] = enabled
+            if (timeHm != null) it[Keys.NIGHT_TX_REMINDER_TIME] = timeHm
+        }
+    }
+
+    suspend fun setFreshStartCompleted(completed: Boolean) {
+        context.lifeLedgerDataStore.edit { it[Keys.FRESH_START_COMPLETED] = completed }
+    }
+
+    suspend fun markTooltipSeen(tabKey: String) {
+        context.lifeLedgerDataStore.edit {
+            when (tabKey) {
+                "FINANCE" -> it[Keys.TOOLTIP_FINANCE_SEEN] = true
+                "ACTIVITY" -> it[Keys.TOOLTIP_ACTIVITY_SEEN] = true
+                "JOURNAL" -> it[Keys.TOOLTIP_JOURNAL_SEEN] = true
+            }
+        }
     }
 }

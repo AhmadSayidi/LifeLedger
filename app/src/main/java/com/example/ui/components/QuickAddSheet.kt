@@ -184,8 +184,12 @@ fun QuickAddSheet(
             when (mode) {
                 QuickAddMode.MENU -> {
                     QuickActionTile("Transaksi / Transfer", "Kalkulator bawaan, Suntik Modal & Tarik Untung", Icons.Outlined.SwapHoriz) { mode = QuickAddMode.TRANSACTION }
-                    QuickActionTile("Bisnis Pulsa", "Catat manual sesuai 10 kolom Riwayat_Transaksi", Icons.Outlined.PhoneAndroid) { mode = QuickAddMode.PULSA }
-                    QuickActionTile("Investasi", "Tambah aset reksadana, saham, emas, dll", Icons.Outlined.AutoGraph) { mode = QuickAddMode.INVESTMENT }
+                    if (state.prefs.modulePulsaEnabled) {
+                        QuickActionTile("Bisnis Pulsa", "Catat manual sesuai 10 kolom Riwayat_Transaksi", Icons.Outlined.PhoneAndroid) { mode = QuickAddMode.PULSA }
+                    }
+                    if (state.prefs.moduleInvestmentsEnabled) {
+                        QuickActionTile("Investasi", "Tambah aset reksadana, saham, emas, dll", Icons.Outlined.AutoGraph) { mode = QuickAddMode.INVESTMENT }
+                    }
                     QuickActionTile("Hutang / Piutang", "Catat pinjaman atau tagihan tempo", Icons.Outlined.Handshake) { mode = QuickAddMode.DEBT }
                     QuickActionTile("Mood Hari Ini", "Pilih suasana hati & catatan singkat", Icons.Outlined.Mood) { mode = QuickAddMode.MOOD }
                     QuickActionTile("Log Aktivitas", "Catat kegiatan & durasi menit", Icons.Outlined.History) { mode = QuickAddMode.ACTIVITY }

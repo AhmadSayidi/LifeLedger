@@ -96,6 +96,7 @@ data class HabitLogEntity(
     val logDate: String, // YYYY-MM-DD
     val completed: Boolean = true,
     val isFrozen: Boolean = false,
+    val freezeReason: String = "", // "", "LIBUR", "SAKIT", "CUTI"
     val progressCount: Int = 0,
     val completedAt: Long = System.currentTimeMillis()
 )

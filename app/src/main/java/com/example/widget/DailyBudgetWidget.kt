@@ -139,24 +139,21 @@ class DailyBudgetWidget : GlanceAppWidget() {
         val container = (context.applicationContext as LifeLedgerApp).container
         val db = container.database
         val todayIso = todayIsoDate()
-        val monthKey = todayIso.take(7)
-
-        val cal = Calendar.getInstance()
-        val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
-        val todayDay = cal.get(Calendar.DAY_OF_MONTH)
-        val remainingDays = (daysInMonth - todayDay + 1).coerceAtLeast(1)
+        val prefs = container.preferencesStore.preferences.first()
+        val cycle = com.example.core.util.BillingCycleHelper.currentCycle(todayIso, prefs.paydayCycleStartDay)
+        val monthKey = cycle.monthKey
+        val remainingDays = cycle.remainingDaysFromToday
 
         val accounts = db.accountDao().observeActiveAccounts().first()
         val transactions = db.transactionDao().observeAll().first()
         val budgets = db.categoryBudgetDao().getAllOnce().filter { it.monthKey == monthKey }
-        val prefs = container.preferencesStore.preferences.first()
 
         val totalBudget = budgets.sumOf { it.limitAmount }
         return if (totalBudget > 0L) {
             val budgetCatIds = budgets.map { it.categoryId }.toSet()
             val spent = transactions.filter { tx ->
                 tx.type == TransactionType.PENGELUARAN &&
-                    toIsoDate(tx.occurredAt).startsWith(monthKey) &&
+                    cycle.contains(toIsoDate(tx.occurredAt)) &&
                     tx.categoryId in budgetCatIds
             }.sumOf { it.amount }
             val remaining = totalBudget - spent

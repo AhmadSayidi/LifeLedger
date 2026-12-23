@@ -61,6 +61,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.model.ThemeMode
+import com.example.core.model.TransactionType
 import com.example.ui.activity.ActivityScreen
 import com.example.ui.components.QuickAddMode
 import com.example.ui.components.QuickAddSheet
@@ -132,24 +133,41 @@ class MainActivity : ComponentActivity() {
                 val requiresLock = state.isLoaded &&
                     state.prefs.isAppLockEnabled &&
                     state.prefs.pinHash.isNotBlank()
+                val requiresOnboarding = state.isLoaded && !state.prefs.onboardingCompleted
                 var isUnlocked by rememberSaveable { mutableStateOf(false) }
 
-                if (requiresLock && !isUnlocked) {
-                    AppLockGateScreen(
-                        pinHash = state.prefs.pinHash,
-                        pinSalt = state.prefs.pinSalt,
-                        biometricEnabled = state.prefs.isBiometricEnabled,
-                        onUnlocked = { isUnlocked = true }
-                    )
-                } else {
-                    LifeLedgerRootScaffold(
-                        vm = vm,
-                        isDarkActive = isDark,
-                        pendingQuickAddExtra = pendingQuickAddExtra.value,
-                        onConsumeQuickAddExtra = { pendingQuickAddExtra.value = null },
-                        pendingOpenDailySummary = pendingOpenDailySummary.value,
-                        onConsumeOpenDailySummary = { pendingOpenDailySummary.value = false }
-                    )
+                when {
+                    requiresLock && !isUnlocked -> {
+                        AppLockGateScreen(
+                            pinHash = state.prefs.pinHash,
+                            pinSalt = state.prefs.pinSalt,
+                            biometricEnabled = state.prefs.isBiometricEnabled,
+                            onUnlocked = { isUnlocked = true }
+                        )
+                    }
+                    requiresOnboarding -> {
+                        Scaffold(
+                            contentWindowInsets = WindowInsets.safeDrawing,
+                            containerColor = MaterialTheme.colorScheme.background
+                        ) { innerPadding ->
+                            com.example.ui.onboarding.OnboardingScreen(
+                                onComplete = { pulsaOn, investOn, loadTemplates ->
+                                    vm.completeOnboarding(pulsaOn, investOn, loadTemplates)
+                                },
+                                modifier = Modifier.padding(innerPadding)
+                            )
+                        }
+                    }
+                    else -> {
+                        LifeLedgerRootScaffold(
+                            vm = vm,
+                            isDarkActive = isDark,
+                            pendingQuickAddExtra = pendingQuickAddExtra.value,
+                            onConsumeQuickAddExtra = { pendingQuickAddExtra.value = null },
+                            pendingOpenDailySummary = pendingOpenDailySummary.value,
+                            onConsumeOpenDailySummary = { pendingOpenDailySummary.value = false }
+                        )
+                    }
                 }
             }
         }
@@ -437,7 +455,22 @@ private fun LifeLedgerRootScaffold(
                             },
                             onToggleSchedule = { id, done -> vm.toggleScheduleCompleted(id, done) },
                             onQuickMoodLog = { quickAddMode = QuickAddMode.MOOD },
-                            onEditTransaction = { tx -> editingTransaction = tx }
+                            onEditTransaction = { tx -> editingTransaction = tx },
+                            onReviewDraft = { draft ->
+                                val txType = if (draft.suggestedType == "PEMASUKAN") {
+                                    TransactionType.PEMASUKAN
+                                } else {
+                                    TransactionType.PENGELUARAN
+                                }
+                                transactionPrefill = TransactionPrefill(
+                                    type = txType,
+                                    amount = draft.amount,
+                                    title = draft.suggestedTitle,
+                                    note = "Dari notifikasi ${draft.sourceAppName}: ${draft.rawText}"
+                                )
+                                vm.markNotificationDraftSaved(draft.id)
+                            },
+                            onDismissDraft = { draft -> vm.dismissNotificationDraft(draft.id) }
                         )
                         MainTab.FINANCE -> FinanceScreen(
                             state = state,
@@ -472,9 +505,13 @@ private fun LifeLedgerRootScaffold(
                             onOpenGoalsBudgets = { overlay = OverlayRoute.GOALS_BUDGETS },
                             onOpenRecurringBills = { overlay = OverlayRoute.RECURRING_BILLS },
                             onSaveCustomerNote = { name, phone, note -> vm.saveCustomerNote(name, phone, note) },
+                            onExecutePulsaRebalance = { srcId, invId, persId, profit, rPct, iPct, pPct ->
+                                vm.executePulsaRebalance(srcId, invId, persId, profit, rPct, iPct, pPct)
+                            },
                             onShowToast = { msg -> vm.showInfoToast(msg) },
                             unlockedModules = unlockedModules,
-                            onUnlockModule = { key -> unlockedModules = unlockedModules + key }
+                            onUnlockModule = { key -> unlockedModules = unlockedModules + key },
+                            onDismissTip = { vm.markTooltipSeen("FINANCE") }
                         )
                         MainTab.ACTIVITY -> ActivityScreen(
                             state = state,
@@ -495,7 +532,9 @@ private fun LifeLedgerRootScaffold(
                             onSaveHabitAlarm = { habit, timeHm, enabled, daysCsv, sound, vibrate ->
                                 vm.saveHabitAlarm(habit, timeHm, enabled, daysCsv, sound, vibrate)
                             },
-                            onDeleteHabit = { vm.deleteHabit(it) }
+                            onMarkVacationLeave = { isoDate, reason -> vm.markDayAsVacationLeave(isoDate, reason) },
+                            onDeleteHabit = { vm.deleteHabit(it) },
+                            onDismissTip = { vm.markTooltipSeen("ACTIVITY") }
                         )
                         MainTab.JOURNAL -> {
                             val isJournalLocked = state.prefs.lockJournal &&
@@ -521,7 +560,8 @@ private fun LifeLedgerRootScaffold(
                                     onExportJournals = { entries, slug, asMd ->
                                         vm.exportJournals(entries, slug, asMd)
                                     },
-                                    onImportJournals = { uri -> vm.importJournals(uri) }
+                                    onImportJournals = { uri -> vm.importJournals(uri) },
+                                    onDismissTip = { vm.markTooltipSeen("JOURNAL") }
                                 )
                             }
                         }

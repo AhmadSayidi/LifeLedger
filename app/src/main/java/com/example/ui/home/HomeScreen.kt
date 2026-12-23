@@ -66,6 +66,7 @@ import com.example.core.util.isoDateToDisplay
 import com.example.core.util.moodEmojiAndLabel
 import com.example.core.util.todayIsoDate
 import com.example.data.local.entity.AccountEntity
+import com.example.data.local.entity.NotificationTxDraftEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.IconCircleBadge
@@ -99,6 +100,8 @@ fun HomeScreen(
     onToggleSchedule: (Long, Boolean) -> Unit,
     onQuickMoodLog: () -> Unit,
     onEditTransaction: (TransactionEntity) -> Unit,
+    onReviewDraft: (NotificationTxDraftEntity) -> Unit,
+    onDismissDraft: (NotificationTxDraftEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val privacy = state.prefs.isPrivacyEnabled
@@ -189,6 +192,25 @@ fun HomeScreen(
                 }
             }
 
+            // Notification Auto-Detect Draft Banner (when pending drafts exist)
+            if (state.finance.notificationDrafts.isNotEmpty()) {
+                item {
+                    NotificationDraftBannerCard(
+                        drafts = state.finance.notificationDrafts,
+                        onReviewDraft = onReviewDraft,
+                        onDismissDraft = onDismissDraft
+                    )
+                }
+            }
+
+            // Net Worth Dashboard Card
+            item {
+                NetWorthDashboardCard(
+                    state = state,
+                    privacy = privacy
+                )
+            }
+
             // Hero Balance Card with subtle radial sage atmosphere
             item {
                 val primary = MaterialTheme.colorScheme.primary
@@ -248,26 +270,38 @@ fun HomeScreen(
                                     onClick = { onNavigateFinance(0) },
                                     modifier = Modifier.weight(1f)
                                 )
-                                BalanceMiniTile(
-                                    label = "Bisnis",
-                                    amount = state.finance.balances.businessBalance,
-                                    icon = Icons.Outlined.Storefront,
-                                    isPrivacyEnabled = privacy,
-                                    onClick = { onNavigateFinance(1) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                BalanceMiniTile(
-                                    label = "Investasi",
-                                    amount = state.finance.balances.investmentBalance,
-                                    icon = Icons.Outlined.AutoGraph,
-                                    isPrivacyEnabled = privacy,
-                                    onClick = { onNavigateFinance(2) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                                if (state.prefs.modulePulsaEnabled) {
+                                    BalanceMiniTile(
+                                        label = "Bisnis",
+                                        amount = state.finance.balances.businessBalance,
+                                        icon = Icons.Outlined.Storefront,
+                                        isPrivacyEnabled = privacy,
+                                        onClick = { onNavigateFinance(1) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (state.prefs.moduleInvestmentsEnabled) {
+                                    BalanceMiniTile(
+                                        label = "Investasi",
+                                        amount = state.finance.balances.investmentBalance,
+                                        icon = Icons.Outlined.AutoGraph,
+                                        isPrivacyEnabled = privacy,
+                                        onClick = { onNavigateFinance(2) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
                     }
                 }
+            }
+
+            // Cashflow Allocation Map Card
+            item {
+                CashflowMapCard(
+                    state = state,
+                    privacy = privacy
+                )
             }
 
             // Today's Mood & Habit Progress side-by-side

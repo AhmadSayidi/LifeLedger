@@ -12,6 +12,8 @@ import com.example.data.local.entity.HabitLogEntity
 import com.example.data.local.entity.InvestmentEntity
 import com.example.data.local.entity.JournalEntryEntity
 import com.example.data.local.entity.MoodLogEntity
+import com.example.data.local.entity.NotificationTxDraftEntity
+import com.example.data.local.entity.PulsaCostHistoryEntity
 import com.example.data.local.entity.PulsaTransactionEntity
 import com.example.data.local.entity.RecurringBillEntity
 import com.example.data.local.entity.SavingGoalEntity
@@ -32,6 +34,8 @@ data class FinanceSnapshot(
     val savingGoals: List<SavingGoalEntity> = emptyList(),
     val categoryBudgets: List<CategoryBudgetEntity> = emptyList(),
     val recurringBills: List<RecurringBillEntity> = emptyList(),
+    val pulsaCostHistory: List<PulsaCostHistoryEntity> = emptyList(),
+    val notificationDrafts: List<NotificationTxDraftEntity> = emptyList(),
     val balances: BalanceSummary = BalanceSummary()
 )
 

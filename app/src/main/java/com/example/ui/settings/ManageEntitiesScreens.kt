@@ -90,11 +90,29 @@ fun ManageAccountsScreen(
     var filterTab by remember { mutableIntStateOf(0) }
     val balanceMap = state.finance.balances.accountBalances.associate { it.account.id to it.balance }
 
-    val filteredAccounts = when (filterTab) {
-        1 -> state.finance.accounts.filter { it.type == AccountType.PRIBADI }
-        2 -> state.finance.accounts.filter { it.type == AccountType.BISNIS }
-        3 -> state.finance.accounts.filter { it.type == AccountType.INVESTASI }
-        else -> state.finance.accounts
+    val pulsaOn = state.prefs.modulePulsaEnabled
+    val investOn = state.prefs.moduleInvestmentsEnabled
+    val allowedAccountTypes = remember(pulsaOn, investOn) {
+        buildList {
+            add(AccountType.PRIBADI)
+            if (pulsaOn) add(AccountType.BISNIS)
+            if (investOn) add(AccountType.INVESTASI)
+        }
+    }
+    val filterTabs = remember(pulsaOn, investOn) {
+        buildList {
+            add(null to "Semua")
+            add(AccountType.PRIBADI to "Pribadi")
+            if (pulsaOn) add(AccountType.BISNIS to "Bisnis")
+            if (investOn) add(AccountType.INVESTASI to "Investasi")
+        }
+    }
+    val safeFilterTab = filterTab.coerceIn(0, filterTabs.lastIndex)
+    val activeTypeFilter = filterTabs[safeFilterTab].first
+    val filteredAccounts = if (activeTypeFilter == null) {
+        state.finance.accounts
+    } else {
+        state.finance.accounts.filter { it.type == activeTypeFilter }
     }
 
     Scaffold(
@@ -124,9 +142,9 @@ fun ManageAccountsScreen(
                         Text("${state.finance.accounts.size} rekening aktif", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                ScrollableTabRow(selectedTabIndex = filterTab, edgePadding = 16.dp) {
-                    listOf("Semua", "Pribadi", "Bisnis", "Investasi").forEachIndexed { idx, lbl ->
-                        Tab(selected = filterTab == idx, onClick = { filterTab = idx }, text = { Text(lbl) })
+                ScrollableTabRow(selectedTabIndex = safeFilterTab, edgePadding = 16.dp) {
+                    filterTabs.forEachIndexed { idx, (_, lbl) ->
+                        Tab(selected = safeFilterTab == idx, onClick = { filterTab = idx }, text = { Text(lbl) })
                     }
                 }
                 LazyColumn(
@@ -190,7 +208,13 @@ fun ManageAccountsScreen(
 
     if (showDialog) {
         var name by remember(editing) { mutableStateOf(editing?.name.orEmpty()) }
-        var type by remember(editing) { mutableStateOf(editing?.type ?: AccountType.PRIBADI) }
+        var type by remember(editing, allowedAccountTypes) {
+            val existing = editing?.type
+            mutableStateOf(
+                if (existing != null && existing in allowedAccountTypes) existing
+                else AccountType.PRIBADI
+            )
+        }
         var balanceText by remember(editing) { mutableStateOf((editing?.initialBalance ?: 0L).toString()) }
         var iconKey by remember(editing) { mutableStateOf(editing?.iconName ?: "wallet") }
         var colorHex by remember(editing) { mutableStateOf(editing?.colorHex ?: "#3D6B57") }
@@ -213,7 +237,7 @@ fun ManageAccountsScreen(
                     )
                     Text("Jenis Rekening", style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AccountType.entries.forEach { t ->
+                        allowedAccountTypes.forEach { t ->
                             FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t.label) })
                         }
                     }

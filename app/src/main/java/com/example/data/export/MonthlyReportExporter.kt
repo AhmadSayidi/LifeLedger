@@ -50,10 +50,12 @@ object MonthlyReportCalculator {
         monthKey: String,
         transactions: List<TransactionEntity>,
         categories: List<CategoryEntity>,
-        pulsaTransactions: List<PulsaTransactionEntity>
+        pulsaTransactions: List<PulsaTransactionEntity>,
+        cycleStartDay: Int = 1
     ): MonthlyReportData {
+        val cycle = com.example.core.util.BillingCycleHelper.cycleForMonthKey(monthKey, cycleStartDay)
         val catMap = categories.associateBy { it.id }
-        val monthTx = transactions.filter { toIsoDate(it.occurredAt).startsWith(monthKey) }
+        val monthTx = transactions.filter { cycle.contains(toIsoDate(it.occurredAt)) }
         val totalIncome = monthTx.filter { it.type == TransactionType.PEMASUKAN }.sumOf { it.amount }
         val totalExpense = monthTx.filter { it.type == TransactionType.PENGELUARAN }.sumOf { it.amount }
         val totalAdminFee = monthTx
@@ -76,7 +78,7 @@ object MonthlyReportCalculator {
             }
 
         val monthPulsaSuccess = pulsaTransactions.filter {
-            toIsoDate(it.transactionDate).startsWith(monthKey) &&
+            cycle.contains(toIsoDate(it.transactionDate)) &&
                 it.status.equals("Sukses", ignoreCase = true) &&
                 !it.isPricePending
         }
@@ -86,7 +88,7 @@ object MonthlyReportCalculator {
 
         return MonthlyReportData(
             monthKey = monthKey,
-            monthLabel = monthLabel(monthKey),
+            monthLabel = if (cycleStartDay.coerceIn(1, 28) == 1) monthLabel(monthKey) else "${monthLabel(monthKey)} (${cycle.displayRange})",
             totalIncome = totalIncome,
             totalExpense = totalExpense,
             netCashflow = totalIncome - totalExpense,

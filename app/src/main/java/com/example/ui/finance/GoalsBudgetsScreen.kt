@@ -80,16 +80,19 @@ fun GoalsBudgetsScreen(
     BackHandler { onBack() }
     val semantic = LocalSemanticColors.current
     val privacy = state.prefs.isPrivacyEnabled
-    val monthKey = remember { todayIsoDate().take(7) }
+    val cycle = remember(state.prefs.paydayCycleStartDay) {
+        com.example.core.util.BillingCycleHelper.currentCycle(todayIsoDate(), state.prefs.paydayCycleStartDay)
+    }
+    val monthKey = cycle.monthKey
     val expenseCategories = remember(state.finance.categories) {
         state.finance.categories.filter { it.kind == CategoryKind.PENGELUARAN }
     }
     val categoryMap = remember(state.finance.categories) {
         state.finance.categories.associateBy { it.id }
     }
-    val monthExpenseByCat = remember(state.finance.transactions, monthKey) {
+    val monthExpenseByCat = remember(state.finance.transactions, cycle) {
         state.finance.transactions
-            .filter { it.type == TransactionType.PENGELUARAN && toIsoDate(it.occurredAt).startsWith(monthKey) }
+            .filter { it.type == TransactionType.PENGELUARAN && cycle.contains(toIsoDate(it.occurredAt)) }
             .groupBy { it.categoryId ?: -1L }
             .mapValues { (_, list) -> list.sumOf { it.amount } }
     }

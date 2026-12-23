@@ -1,7 +1,9 @@
 package com.example.ui.settings
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -65,6 +67,8 @@ import com.example.core.model.AccentPalette
 import com.example.core.model.FontScaleOption
 import com.example.core.model.ThemeMode
 import com.example.core.util.formatDateTime
+import com.example.notification.BankNotificationListenerService
+import com.example.notification.NotificationTxParser
 import com.example.security.BiometricAuthHelper
 import com.example.ui.components.IconCircleBadge
 import com.example.ui.components.LedgerCard
@@ -92,6 +96,11 @@ fun SettingsScreen(
     var newPin by remember { mutableStateOf("") }
     var confirmRemovePin by remember { mutableStateOf(false) }
     var showWishlistCalc by remember { mutableStateOf(false) }
+    var showCycleDayDialog by remember { mutableStateOf(false) }
+    var cycleDayDraft by remember { mutableStateOf(prefs.paydayCycleStartDay.toString()) }
+    var showNightTimeDialog by remember { mutableStateOf(false) }
+    var nightTimeDraft by remember { mutableStateOf(prefs.nightTxReminderTime) }
+    var freshStartStep by remember { mutableStateOf(0) } // 0=none, 1=warn, 2=final confirm
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -232,6 +241,68 @@ fun SettingsScreen(
                 }
             }
 
+            // Modul Keuangan (Optional toggles, Payday Cycle, Starter Template)
+            item { SectionHeader(title = "Modul Keuangan") }
+            item {
+                LedgerCard {
+                    SettingSwitchRow(
+                        title = "Aktifkan Modul Bisnis Pulsa",
+                        subtitle = "Tampilkan tab Bisnis Pulsa, rekening Bisnis & saldo bisnis di Home (data tetap aman saat OFF)",
+                        checked = prefs.modulePulsaEnabled,
+                        onCheckedChange = { vm.setModulePulsaEnabled(it) }
+                    )
+                    SettingSwitchRow(
+                        title = "Aktifkan Modul Investasi",
+                        subtitle = "Tampilkan tab Investasi, rekening Investasi & nilai pasar di Home (data tetap aman saat OFF)",
+                        checked = prefs.moduleInvestmentsEnabled,
+                        onCheckedChange = { vm.setModuleInvestmentsEnabled(it) }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text("Tanggal Mulai Siklus Bulanan", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = if (prefs.paydayCycleStartDay == 1) "Default: setiap tanggal 1 (bulan kalender)."
+                        else "Aktif: setiap tanggal ${prefs.paydayCycleStartDay} (mempengaruhi Laporan, Anggaran & Widget Saldo Harian).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(1, 5, 10, 15, 25, 28).forEach { d ->
+                            FilterChip(
+                                selected = prefs.paydayCycleStartDay == d,
+                                onClick = { vm.setPaydayCycleStartDay(d) },
+                                label = { Text("Tgl $d") },
+                                modifier = Modifier.testTag("settings_cycle_day_$d")
+                            )
+                        }
+                        FilterChip(
+                            selected = prefs.paydayCycleStartDay !in listOf(1, 5, 10, 15, 25, 28),
+                            onClick = {
+                                cycleDayDraft = prefs.paydayCycleStartDay.toString()
+                                showCycleDayDialog = true
+                            },
+                            label = {
+                                Text(
+                                    if (prefs.paydayCycleStartDay !in listOf(1, 5, 10, 15, 25, 28)) "Tgl ${prefs.paydayCycleStartDay}"
+                                    else "Lainnya"
+                                )
+                            },
+                            modifier = Modifier.testTag("settings_cycle_day_custom")
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    FilledTonalButton(
+                        onClick = { vm.loadQuickStarterTemplates() },
+                        modifier = Modifier.fillMaxWidth().testTag("settings_load_templates_btn")
+                    ) {
+                        Text("Muat Template Awal (Kategori & Kebiasaan)")
+                    }
+                }
+            }
+
             // Security (PIN / Biometric)
             item { SectionHeader(title = "Keamanan Aplikasi") }
             item {
@@ -339,6 +410,16 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
+                    Spacer(Modifier.height(14.dp))
+                    OutlinedButton(
+                        onClick = { freshStartStep = 1 },
+                        modifier = Modifier.fillMaxWidth().testTag("settings_fresh_start_btn"),
+                        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        )
+                    ) {
+                        Text("Hapus Semua Data (Fresh Start)")
+                    }
                 }
             }
 
@@ -435,6 +516,73 @@ fun SettingsScreen(
                 }
             }
 
+            // Automation (Opt-in Notification Listener, Default OFF)
+            item { SectionHeader(title = "Otomasi (Opsional)") }
+            item {
+                val hasNotifAccess = remember(prefs.notifAutoDetectEnabled) {
+                    BankNotificationListenerService.isNotificationAccessGranted(context)
+                }
+                val selectedPkgs = remember(prefs.notifAllowedPackagesCsv) {
+                    prefs.notifAllowedPackagesCsv
+                        .split(',')
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .toSet()
+                }
+                LedgerCard {
+                    SettingSwitchRow(
+                        title = "Deteksi Transaksi dari Notifikasi",
+                        subtitle = "Default nonaktif. Membaca notifikasi bank/e-wallet terpilih menjadi Draf Transaksi untuk ditinjau.",
+                        checked = prefs.notifAutoDetectEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled) ensureNotificationPermission()
+                            vm.setNotifAutoDetectEnabled(enabled)
+                        }
+                    )
+                    if (prefs.notifAutoDetectEnabled) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (hasNotifAccess) "Status akses notifikasi: Aktif"
+                            else "Status akses notifikasi: Belum diizinkan di Pengaturan Android",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (hasNotifAccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("settings_open_notif_access_btn")
+                        ) { Text("Buka Izin Akses Notifikasi") }
+                        Spacer(Modifier.height(10.dp))
+                        Text("Aplikasi Bank / E-Wallet yang Dipantau", style = MaterialTheme.typography.labelMedium)
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            NotificationTxParser.supportedApps.forEach { bank ->
+                                val isChecked = bank.packageName in selectedPkgs
+                                FilterChip(
+                                    selected = isChecked,
+                                    onClick = {
+                                        val next = if (isChecked) selectedPkgs - bank.packageName else selectedPkgs + bank.packageName
+                                        vm.setNotifAllowedPackagesCsv(next.joinToString(","))
+                                    },
+                                    label = { Text(bank.label) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Widget & Notifications Framework
             item { SectionHeader(title = "Widget & Notifikasi Lokal") }
             item {
@@ -501,6 +649,24 @@ fun SettingsScreen(
                             vm.setDailySummaryNotifEnabled(it)
                         }
                     )
+                    SettingSwitchRow(
+                        title = "Pengingat Pintar Catat Pengeluaran Malam",
+                        subtitle = "Aktif pukul ${prefs.nightTxReminderTime} — hanya muncul jika belum ada transaksi hari ini",
+                        checked = prefs.nightTxReminderEnabled,
+                        onCheckedChange = {
+                            if (it) ensureNotificationPermission()
+                            vm.setNightTxReminder(it)
+                        }
+                    )
+                    if (prefs.nightTxReminderEnabled) {
+                        OutlinedButton(
+                            onClick = {
+                                nightTimeDraft = prefs.nightTxReminderTime
+                                showNightTimeDialog = true
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("settings_night_reminder_time_btn")
+                        ) { Text("Ubah Jam Pengingat (${prefs.nightTxReminderTime})") }
+                    }
                 }
             }
         }
@@ -556,6 +722,112 @@ fun SettingsScreen(
         WishlistCalculatorDialog(
             onCopied = { vm.showInfoToast("Hasil target wishlist disalin.") },
             onDismiss = { showWishlistCalc = false }
+        )
+    }
+
+    if (showCycleDayDialog) {
+        val parsed = cycleDayDraft.filter(Char::isDigit).toIntOrNull()
+        AlertDialog(
+            onDismissRequest = { showCycleDayDialog = false },
+            title = { Text("Tanggal Mulai Siklus Bulanan") },
+            text = {
+                OutlinedTextField(
+                    value = cycleDayDraft,
+                    onValueChange = { if (it.length <= 2) cycleDayDraft = it.filter(Char::isDigit) },
+                    label = { Text("Masukkan tanggal (1–28)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (parsed != null) vm.setPaydayCycleStartDay(parsed.coerceIn(1, 28))
+                        showCycleDayDialog = false
+                    },
+                    enabled = parsed != null && parsed in 1..28
+                ) { Text("Simpan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCycleDayDialog = false }) { Text("Batal") }
+            }
+        )
+    }
+
+    if (showNightTimeDialog) {
+        val valid = Regex("^([01]?\\d|2[0-3]):[0-5]\\d$").matches(nightTimeDraft.trim())
+        AlertDialog(
+            onDismissRequest = { showNightTimeDialog = false },
+            title = { Text("Jam Pengingat Malam") },
+            text = {
+                OutlinedTextField(
+                    value = nightTimeDraft,
+                    onValueChange = { if (it.length <= 5) nightTimeDraft = it },
+                    label = { Text("Format HH:mm (contoh 20:30)") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val parts = nightTimeDraft.trim().split(":")
+                        val formatted = "${parts[0].padStart(2, '0')}:${parts[1].padStart(2, '0')}"
+                        vm.setNightTxReminder(true, formatted)
+                        showNightTimeDialog = false
+                    },
+                    enabled = valid
+                ) { Text("Simpan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNightTimeDialog = false }) { Text("Batal") }
+            }
+        )
+    }
+
+    if (freshStartStep == 1) {
+        AlertDialog(
+            onDismissRequest = { freshStartStep = 0 },
+            title = { Text("Hapus Semua Data?") },
+            text = {
+                Text("Tindakan ini akan menghapus seluruh transaksi, rekening, hutang/piutang, investasi, kebiasaan, dan jurnal di perangkat ini. Sebaiknya lakukan Backup JSON terlebih dahulu.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = { freshStartStep = 2 },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error
+                    ),
+                    modifier = Modifier.testTag("fresh_start_step1_confirm")
+                ) { Text("Lanjutkan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { freshStartStep = 0 }) { Text("Batal") }
+            }
+        )
+    }
+
+    if (freshStartStep == 2) {
+        AlertDialog(
+            onDismissRequest = { freshStartStep = 0 },
+            title = { Text("Konfirmasi Akhir Fresh Start") },
+            text = {
+                Text("Data yang dihapus tidak dapat dikembalikan kecuali kamu punya file Backup JSON. Yakin ingin mengosongkan LifeLedger dan mulai dari nol?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        freshStartStep = 0
+                        vm.performFreshStart()
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error
+                    ),
+                    modifier = Modifier.testTag("fresh_start_step2_confirm")
+                ) { Text("Ya, Hapus Semua") }
+            },
+            dismissButton = {
+                TextButton(onClick = { freshStartStep = 0 }) { Text("Batal") }
+            }
         )
     }
 }

@@ -8,6 +8,7 @@ import com.example.widget.WidgetUpdater
 import com.example.worker.AutoBackupScheduler
 import com.example.worker.DailySummaryScheduler
 import com.example.worker.RecurringBillReminderScheduler
+import com.example.worker.SmartNightTxReminderScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,13 +26,20 @@ class LifeLedgerApp : Application() {
         container = AppContainer(this)
         container.reminderScheduler.initializeChannels()
         appScope.launch {
-            container.seeder.seedIfEmpty()
+            val prefs = container.preferencesStore.preferences.first()
+            if (!prefs.freshStartCompleted) {
+                container.seeder.seedIfEmpty()
+            }
             HabitAlarmScheduler.rescheduleAllActiveAlarms(this@LifeLedgerApp)
             ScheduleReminderScheduler.rescheduleAllActive(this@LifeLedgerApp)
-            val prefs = container.preferencesStore.preferences.first()
             AutoBackupScheduler.applySchedule(this@LifeLedgerApp, prefs.autoBackupMode)
             RecurringBillReminderScheduler.applySchedule(this@LifeLedgerApp, prefs.recurringBillsEnabled)
             DailySummaryScheduler.applySchedule(this@LifeLedgerApp, prefs.dailySummaryNotifEnabled)
+            SmartNightTxReminderScheduler.applySchedule(
+                this@LifeLedgerApp,
+                prefs.nightTxReminderEnabled,
+                prefs.nightTxReminderTime
+            )
             WidgetUpdater.refreshAllSuspend(this@LifeLedgerApp)
         }
     }

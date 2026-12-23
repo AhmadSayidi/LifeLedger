@@ -16,6 +16,8 @@ import com.example.data.local.dao.HabitDao
 import com.example.data.local.dao.InvestmentDao
 import com.example.data.local.dao.JournalDao
 import com.example.data.local.dao.MoodLogDao
+import com.example.data.local.dao.NotificationTxDraftDao
+import com.example.data.local.dao.PulsaCostHistoryDao
 import com.example.data.local.dao.PulsaTransactionDao
 import com.example.data.local.dao.RecurringBillDao
 import com.example.data.local.dao.SavingGoalDao
@@ -33,6 +35,8 @@ import com.example.data.local.entity.HabitLogEntity
 import com.example.data.local.entity.InvestmentEntity
 import com.example.data.local.entity.JournalEntryEntity
 import com.example.data.local.entity.MoodLogEntity
+import com.example.data.local.entity.NotificationTxDraftEntity
+import com.example.data.local.entity.PulsaCostHistoryEntity
 import com.example.data.local.entity.PulsaTransactionEntity
 import com.example.data.local.entity.RecurringBillEntity
 import com.example.data.local.entity.SavingGoalEntity
@@ -57,9 +61,11 @@ import com.example.data.local.entity.TransactionEntity
         CustomerNoteEntity::class,
         SavingGoalEntity::class,
         CategoryBudgetEntity::class,
-        RecurringBillEntity::class
+        RecurringBillEntity::class,
+        PulsaCostHistoryEntity::class,
+        NotificationTxDraftEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -80,6 +86,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun savingGoalDao(): SavingGoalDao
     abstract fun categoryBudgetDao(): CategoryBudgetDao
     abstract fun recurringBillDao(): RecurringBillDao
+    abstract fun pulsaCostHistoryDao(): PulsaCostHistoryDao
+    abstract fun notificationTxDraftDao(): NotificationTxDraftDao
 
     companion object {
         const val DB_NAME = "lifeledger.db"
@@ -224,13 +232,65 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : androidx.room.migration.Migration(7, 8) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE habit_logs ADD COLUMN freezeReason TEXT NOT NULL DEFAULT ''")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pulsa_cost_history` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `productKey` TEXT NOT NULL,
+                        `product` TEXT NOT NULL,
+                        `provider` TEXT NOT NULL,
+                        `nominal` TEXT NOT NULL,
+                        `oldCost` INTEGER NOT NULL,
+                        `newCost` INTEGER NOT NULL,
+                        `diffAmount` INTEGER NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `recordedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pulsa_cost_history_productKey` ON `pulsa_cost_history` (`productKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pulsa_cost_history_recordedAt` ON `pulsa_cost_history` (`recordedAt`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `notification_tx_drafts` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `sourcePackage` TEXT NOT NULL,
+                        `sourceAppName` TEXT NOT NULL,
+                        `rawTitle` TEXT NOT NULL,
+                        `rawText` TEXT NOT NULL,
+                        `suggestedType` TEXT NOT NULL,
+                        `amount` INTEGER NOT NULL,
+                        `suggestedTitle` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `detectedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notification_tx_drafts_status` ON `notification_tx_drafts` (`status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notification_tx_drafts_detectedAt` ON `notification_tx_drafts` (`detectedAt`)")
+            }
+        }
+
         fun build(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6,
+                    MIGRATION_6_7,
+                    MIGRATION_7_8
+                )
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
         }

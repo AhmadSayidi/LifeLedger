@@ -43,6 +43,8 @@ import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.InvestmentEntity
 import com.example.data.local.entity.JournalEntryEntity
 import com.example.data.local.entity.MoodLogEntity
+import com.example.data.local.entity.NotificationTxDraftEntity
+import com.example.data.local.entity.PulsaCostHistoryEntity
 import com.example.data.local.entity.PulsaTransactionEntity
 import com.example.data.local.entity.RecurringBillEntity
 import com.example.data.local.entity.SavingGoalEntity
@@ -147,9 +149,19 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         repo.allCustomerNotes,
         repo.allSavingGoals,
         repo.allCategoryBudgets,
-        repo.allRecurringBills
-    ) { notes, goals, budgets, bills ->
-        Phase5Bundle(notes, goals, budgets, bills)
+        repo.allRecurringBills,
+        repo.allPulsaCostHistory,
+        repo.pendingNotificationDrafts
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        Phase5Bundle(
+            customerNotes = values[0] as List<CustomerNoteEntity>,
+            savingGoals = values[1] as List<SavingGoalEntity>,
+            categoryBudgets = values[2] as List<CategoryBudgetEntity>,
+            recurringBills = values[3] as List<RecurringBillEntity>,
+            pulsaCostHistory = values[4] as List<PulsaCostHistoryEntity>,
+            notificationDrafts = values[5] as List<NotificationTxDraftEntity>
+        )
     }
 
     val uiState: StateFlow<MainUiState> = combine(
@@ -163,7 +175,9 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                 customerNotes = p5.customerNotes,
                 savingGoals = p5.savingGoals,
                 categoryBudgets = p5.categoryBudgets,
-                recurringBills = p5.recurringBills
+                recurringBills = p5.recurringBills,
+                pulsaCostHistory = p5.pulsaCostHistory,
+                notificationDrafts = p5.notificationDrafts
             ),
             life = life,
             prefs = prefs,
@@ -179,7 +193,9 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         val customerNotes: List<CustomerNoteEntity>,
         val savingGoals: List<SavingGoalEntity>,
         val categoryBudgets: List<CategoryBudgetEntity>,
-        val recurringBills: List<RecurringBillEntity>
+        val recurringBills: List<RecurringBillEntity>,
+        val pulsaCostHistory: List<PulsaCostHistoryEntity>,
+        val notificationDrafts: List<NotificationTxDraftEntity>
     )
 
     // --- Preferences ---
@@ -272,6 +288,85 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         _toastMessage.emit(
             if (enabled) "Tombol Kirim Backup JSON diaktifkan."
             else "Tombol Kirim Backup JSON dinonaktifkan."
+        )
+    }
+
+    fun setNotifAutoDetectEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefsStore.setNotifAutoDetectEnabled(enabled)
+        _toastMessage.emit(
+            if (enabled) "Deteksi transaksi notifikasi diaktifkan. Pastikan akses notifikasi sudah diberikan."
+            else "Deteksi transaksi notifikasi dinonaktifkan."
+        )
+    }
+
+    fun setNotifAllowedPackagesCsv(csv: String) = viewModelScope.launch {
+        prefsStore.setNotifAllowedPackagesCsv(csv)
+    }
+
+    fun dismissNotificationDraft(id: Long) = viewModelScope.launch {
+        repo.updateDraftStatus(id, "DISMISSED")
+        _toastMessage.emit("Draf transaksi diabaikan.")
+    }
+
+    fun markNotificationDraftSaved(id: Long) = viewModelScope.launch {
+        repo.updateDraftStatus(id, "SAVED")
+    }
+
+    fun executePulsaRebalance(
+        sourceBusinessAccountId: Long,
+        investAccountId: Long?,
+        personalAccountId: Long?,
+        totalProfit: Long,
+        reinvestPct: Int,
+        saveInvestPct: Int,
+        privePct: Int
+    ) = viewModelScope.launch {
+        val reinvestAmt = ((totalProfit * reinvestPct) / 100.0).roundToLong()
+        val investAmt = ((totalProfit * saveInvestPct) / 100.0).roundToLong()
+        val priveAmt = (totalProfit - reinvestAmt - investAmt).coerceAtLeast(0L)
+        val now = System.currentTimeMillis()
+        var created = 0
+
+        if (investAmt > 0L && investAccountId != null && investAccountId != sourceBusinessAccountId) {
+            repo.saveTransaction(
+                TransactionEntity(
+                    type = TransactionType.TRANSFER,
+                    transferLabel = TransferLabel.NORMAL,
+                    amount = investAmt,
+                    accountId = sourceBusinessAccountId,
+                    toAccountId = investAccountId,
+                    title = "Rebalance Laba Pulsa → Investasi ($saveInvestPct%)",
+                    note = "Bagi untung otomatis dari laba ${formatRupiah(totalProfit)}",
+                    occurredAt = now
+                )
+            )
+            created++
+        }
+        if (priveAmt > 0L && personalAccountId != null && personalAccountId != sourceBusinessAccountId) {
+            repo.saveTransaction(
+                TransactionEntity(
+                    type = TransactionType.TRANSFER,
+                    transferLabel = TransferLabel.TARIK_UNTUNG,
+                    amount = priveAmt,
+                    accountId = sourceBusinessAccountId,
+                    toAccountId = personalAccountId,
+                    title = "Rebalance Laba Pulsa → Prive ($privePct%)",
+                    note = "Bagi untung otomatis dari laba ${formatRupiah(totalProfit)}",
+                    occurredAt = now
+                )
+            )
+            created++
+        }
+        WidgetUpdater.refreshAll(container.appContext)
+        _toastMessage.emit("Bagi untung selesai ($created transfer dibuat; ${formatRupiah(reinvestAmt)} tetap di modal bisnis).")
+    }
+
+    fun markDayAsVacationLeave(isoDate: String, reason: String) = viewModelScope.launch {
+        repo.setDateVacationFreezeForAllHabits(isoDate, reason)
+        WidgetUpdater.refreshAll(container.appContext)
+        _toastMessage.emit(
+            if (reason.isBlank()) "Penanda libur/cuti pada $isoDate dihapus."
+            else "Tanggal $isoDate ditandai sebagai ${reason.lowercase().replaceFirstChar { it.uppercase() }} (streak aman)."
         )
     }
 
@@ -1062,6 +1157,89 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         repo.deleteJournalEntry(id)
         WidgetUpdater.refreshAll(container.appContext)
         _toastMessage.emit("Entri jurnal dihapus.")
+    }
+
+    // --- Aksesibilitas Pengguna Baru & Modul Opsional ---
+    fun setModulePulsaEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefsStore.setModulePulsaEnabled(enabled)
+        _toastMessage.emit(
+            if (enabled) "Modul Bisnis Pulsa diaktifkan."
+            else "Modul Bisnis Pulsa disembunyikan (data tetap aman)."
+        )
+    }
+
+    fun setModuleInvestmentsEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefsStore.setModuleInvestmentsEnabled(enabled)
+        _toastMessage.emit(
+            if (enabled) "Modul Investasi diaktifkan."
+            else "Modul Investasi disembunyikan (data tetap aman)."
+        )
+    }
+
+    fun completeOnboarding(
+        pulsaEnabled: Boolean,
+        investmentsEnabled: Boolean,
+        loadTemplates: Boolean
+    ) = viewModelScope.launch {
+        prefsStore.setOnboardingCompleted(pulsaEnabled, investmentsEnabled)
+        if (loadTemplates) {
+            val (cats, habits) = repo.loadQuickStarterTemplates()
+            if (cats > 0 || habits > 0) {
+                _toastMessage.emit("Siap digunakan! $cats kategori & $habits kebiasaan awal ditambahkan.")
+            } else {
+                _toastMessage.emit("Profil disimpan. Selamat datang di LifeLedger!")
+            }
+        } else {
+            _toastMessage.emit("Profil disimpan. Selamat datang di LifeLedger!")
+        }
+    }
+
+    fun setPaydayCycleStartDay(day: Int) = viewModelScope.launch {
+        val safe = day.coerceIn(1, 28)
+        prefsStore.setPaydayCycleStartDay(safe)
+        WidgetUpdater.refreshAll(container.appContext)
+        _toastMessage.emit(
+            if (safe == 1) "Siklus bulanan dikembalikan ke tanggal 1."
+            else "Siklus bulanan dimulai setiap tanggal $safe."
+        )
+    }
+
+    fun setNightTxReminder(enabled: Boolean, timeHm: String? = null) = viewModelScope.launch {
+        val targetTime = timeHm ?: uiState.value.prefs.nightTxReminderTime
+        prefsStore.setNightTxReminder(enabled, targetTime)
+        com.example.worker.SmartNightTxReminderScheduler.applySchedule(
+            container.appContext,
+            enabled,
+            targetTime
+        )
+        _toastMessage.emit(
+            if (enabled) "Pengingat pintar malam aktif pukul $targetTime."
+            else "Pengingat pintar malam dinonaktifkan."
+        )
+    }
+
+    fun loadQuickStarterTemplates() = viewModelScope.launch {
+        val (cats, habits) = repo.loadQuickStarterTemplates()
+        if (cats == 0 && habits == 0) {
+            _toastMessage.emit("Semua template kategori & kebiasaan awal sudah tersedia.")
+        } else {
+            WidgetUpdater.refreshAll(container.appContext)
+            _toastMessage.emit("Template dimuat: +$cats kategori, +$habits kebiasaan.")
+        }
+    }
+
+    fun performFreshStart() = viewModelScope.launch {
+        uiState.value.life.habits.forEach { habit ->
+            HabitAlarmScheduler.cancelHabitAlarm(container.appContext, habit.id)
+        }
+        prefsStore.setFreshStartCompleted(true)
+        repo.wipeAllUserData()
+        WidgetUpdater.refreshAll(container.appContext)
+        _toastMessage.emit("Semua data berhasil dihapus. LifeLedger siap dimulai dari nol.")
+    }
+
+    fun markTooltipSeen(tabKey: String) = viewModelScope.launch {
+        prefsStore.markTooltipSeen(tabKey)
     }
 
     companion object {

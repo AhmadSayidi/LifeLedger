@@ -89,11 +89,15 @@ fun MonthlyReportScreen(
     BackHandler { onBack() }
     val semantic = LocalSemanticColors.current
     val privacy = state.prefs.isPrivacyEnabled
-    val currentMonthKey = remember { todayIsoDate().take(7) }
-    var monthKey by remember { mutableStateOf(currentMonthKey) }
+    val cycleStartDay = state.prefs.paydayCycleStartDay
+    val currentMonthKey = remember(cycleStartDay) {
+        com.example.core.util.BillingCycleHelper.currentCycle(todayIsoDate(), cycleStartDay).monthKey
+    }
+    var monthKey by remember(currentMonthKey) { mutableStateOf(currentMonthKey) }
 
     val report = remember(
         monthKey,
+        cycleStartDay,
         state.finance.transactions,
         state.finance.categories,
         state.finance.pulsaTransactions
@@ -102,7 +106,8 @@ fun MonthlyReportScreen(
             monthKey = monthKey,
             transactions = state.finance.transactions,
             categories = state.finance.categories,
-            pulsaTransactions = state.finance.pulsaTransactions
+            pulsaTransactions = state.finance.pulsaTransactions,
+            cycleStartDay = cycleStartDay
         )
     }
 

@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,10 +23,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.outlined.BeachAccess
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,12 +62,14 @@ import java.util.Locale
 
 private val localeId = Locale("in", "ID")
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HabitMonthlyHeatmapCard(
     habits: List<HabitEntity>,
     logs: List<HabitLogEntity>,
     onToggleHabitForDate: (Long, String) -> Unit,
-    onToggleFreezeForDate: (Long, String) -> Unit
+    onToggleFreezeForDate: (Long, String) -> Unit,
+    onMarkVacationLeave: (isoDate: String, reason: String) -> Unit = { _, _ -> }
 ) {
     val todayIso = todayIsoDate()
     val semantic = LocalSemanticColors.current
@@ -261,6 +267,37 @@ fun HabitMonthlyHeatmapCard(
                         color = MaterialTheme.colorScheme.primary
                     )
                     val selectedLogs = logsByDate[selectedDateIso].orEmpty().associateBy { it.habitId }
+                    val activeVacationReason = logsByDate[selectedDateIso]
+                        .orEmpty()
+                        .firstOrNull { it.isFrozen && !it.completed && it.freezeReason.isNotBlank() }
+                        ?.freezeReason
+                        .orEmpty()
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(
+                            imageVector = Icons.Outlined.BeachAccess,
+                            contentDescription = null,
+                            tint = semantic.transfer,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Mode Libur / Sakit / Cuti (tidak memotong token):",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("LIBUR" to "Libur", "SAKIT" to "Sakit", "CUTI" to "Cuti").forEach { (code, label) ->
+                            val selected = activeVacationReason.equals(code, ignoreCase = true)
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    onMarkVacationLeave(selectedDateIso, if (selected) "" else code)
+                                },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("vacation_chip_${code.lowercase()}")
+                            )
+                        }
+                    }
                     habits.forEach { habit ->
                         val log = selectedLogs[habit.id]
                         val isDone = log?.completed == true

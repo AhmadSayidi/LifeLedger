@@ -98,8 +98,10 @@ import com.example.data.local.entity.CustomerNoteEntity
 import com.example.data.local.entity.DebtEntity
 import com.example.data.local.entity.DebtPaymentEntity
 import com.example.data.local.entity.InvestmentEntity
+import com.example.data.local.entity.PulsaCostHistoryEntity
 import com.example.data.local.entity.PulsaTransactionEntity
 import com.example.data.local.entity.TransactionEntity
+import com.example.data.local.entity.buildPulsaProductKey
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.IconCircleBadge
 import com.example.ui.components.LedgerCard
@@ -155,12 +157,30 @@ fun FinanceScreen(
     onOpenGoalsBudgets: () -> Unit,
     onOpenRecurringBills: () -> Unit,
     onSaveCustomerNote: (displayName: String, phoneNumber: String, note: String) -> Unit,
+    onExecutePulsaRebalance: (Long, Long?, Long?, Long, Int, Int, Int) -> Unit = { _, _, _, _, _, _, _ -> },
     onShowToast: (String) -> Unit,
     unlockedModules: Set<String>,
     onUnlockModule: (String) -> Unit,
+    onDismissTip: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val tabs = listOf("Pribadi", "Bisnis Pulsa", "Investasi", "Hutang/Piutang")
+    val pulsaOn = state.prefs.modulePulsaEnabled
+    val investOn = state.prefs.moduleInvestmentsEnabled
+    val visibleTabs = remember(pulsaOn, investOn) {
+        buildList {
+            add(0 to "Pribadi")
+            if (pulsaOn) add(1 to "Bisnis Pulsa")
+            if (investOn) add(2 to "Investasi")
+            add(3 to "Hutang/Piutang")
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(selectedTab, pulsaOn, investOn) {
+        if (visibleTabs.none { it.first == selectedTab }) {
+            onSelectTab(0)
+        }
+    }
+    val effectiveTabId = if (visibleTabs.any { it.first == selectedTab }) selectedTab else 0
+    val selectedVisualIndex = visibleTabs.indexOfFirst { it.first == effectiveTabId }.coerceAtLeast(0)
     val privacy = state.prefs.isPrivacyEnabled
     val accountMap = state.finance.accounts.associateBy { it.id }
     val categoryMap = state.finance.categories.associateBy { it.id }
@@ -252,22 +272,31 @@ fun FinanceScreen(
             }
 
             ScrollableTabRow(
-                selectedTabIndex = selectedTab,
+                selectedTabIndex = selectedVisualIndex,
                 edgePadding = 16.dp,
                 containerColor = MaterialTheme.colorScheme.background,
                 contentColor = MaterialTheme.colorScheme.primary
             ) {
-                tabs.forEachIndexed { index, label ->
+                visibleTabs.forEach { (logicalId, label) ->
                     Tab(
-                        selected = selectedTab == index,
-                        onClick = { onSelectTab(index) },
-                        modifier = Modifier.testTag("finance_tab_$index"),
+                        selected = effectiveTabId == logicalId,
+                        onClick = { onSelectTab(logicalId) },
+                        modifier = Modifier.testTag("finance_tab_$logicalId"),
                         text = { Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
                     )
                 }
             }
 
-            when (selectedTab) {
+            com.example.ui.components.OnboardingTipBanner(
+                visible = !state.prefs.tooltipFinanceSeen,
+                title = "Tips Keuangan",
+                message = "Geser tab di atas untuk pindah antar modul. Ketuk ikon mata di Home untuk sembunyikan saldo, dan ikon grafik untuk Laporan Bulanan.",
+                onDismiss = onDismissTip,
+                testTag = "tooltip_finance",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+
+            when (effectiveTabId) {
                 0 -> PersonalTabContent(
                     state = state,
                     privacy = privacy,
@@ -278,6 +307,8 @@ fun FinanceScreen(
                 )
                 1 -> PulsaTabContent(
                     items = state.finance.pulsaTransactions,
+                    costHistory = state.finance.pulsaCostHistory,
+                    debts = state.finance.debts,
                     customerNotes = state.finance.customerNotes,
                     pendingCount = pendingPulsaItems.size,
                     accounts = state.finance.accounts,
@@ -299,6 +330,7 @@ fun FinanceScreen(
                     onUpdatePulsaDetail = onUpdatePulsaDetail,
                     onDeletePulsa = onDeletePulsa,
                     onSaveCustomerNote = onSaveCustomerNote,
+                    onExecuteRebalance = onExecutePulsaRebalance,
                     onShowToast = onShowToast
                 )
                 2 -> {
@@ -344,6 +376,7 @@ fun FinanceScreen(
                     } else {
                         DebtTabContent(
                             debts = state.finance.debts,
+                            pulsaTransactions = state.finance.pulsaTransactions,
                             debtPayments = state.finance.debtPayments,
                             customerNotes = state.finance.customerNotes,
                             accounts = state.finance.accounts,
@@ -400,7 +433,9 @@ private fun PersonalTabContent(
     var pendingDeleteTx by remember { mutableStateOf<TransactionEntity?>(null) }
 
     val todayIso = todayIsoDate()
-    val monthPrefix = todayIso.take(7)
+    val cycle = remember(todayIso, state.prefs.paydayCycleStartDay) {
+        com.example.core.util.BillingCycleHelper.currentCycle(todayIso, state.prefs.paydayCycleStartDay)
+    }
     val now = System.currentTimeMillis()
 
     val filteredTransactions = remember(
@@ -412,7 +447,8 @@ private fun PersonalTabContent(
         filterCategoryId,
         filterType,
         accountMap,
-        categoryMap
+        categoryMap,
+        cycle
     ) {
         val q = searchQuery.trim().lowercase()
         state.finance.transactions.filter { tx ->
@@ -421,7 +457,7 @@ private fun PersonalTabContent(
                 DateFilterPreset.ALL -> true
                 DateFilterPreset.TODAY -> txIso == todayIso
                 DateFilterPreset.LAST_7 -> tx.occurredAt >= (now - 7 * 86_400_000L)
-                DateFilterPreset.THIS_MONTH -> txIso.startsWith(monthPrefix)
+                DateFilterPreset.THIS_MONTH -> cycle.contains(txIso)
                 DateFilterPreset.CUSTOM -> customDateIso == null || txIso == customDateIso
             }
             val matchesAccount = filterAccountId == null ||
@@ -728,6 +764,8 @@ private fun PersonalTabContent(
 @Composable
 private fun PulsaTabContent(
     items: List<PulsaTransactionEntity>,
+    costHistory: List<PulsaCostHistoryEntity>,
+    debts: List<DebtEntity>,
     customerNotes: List<CustomerNoteEntity>,
     pendingCount: Int,
     accounts: List<AccountEntity>,
@@ -739,6 +777,7 @@ private fun PulsaTabContent(
     onUpdatePulsaDetail: (PulsaTransactionEntity, Long?) -> Unit,
     onDeletePulsa: (Long) -> Unit,
     onSaveCustomerNote: (displayName: String, phoneNumber: String, note: String) -> Unit,
+    onExecuteRebalance: (Long, Long?, Long?, Long, Int, Int, Int) -> Unit,
     onShowToast: (String) -> Unit
 ) {
     val semantic = LocalSemanticColors.current
@@ -746,9 +785,15 @@ private fun PulsaTabContent(
     var editingStatusItem by remember { mutableStateOf<PulsaTransactionEntity?>(null) }
     var editingDetailItem by remember { mutableStateOf<PulsaTransactionEntity?>(null) }
     var showMarkupCalc by remember { mutableStateOf(false) }
+    var showRebalanceDialog by remember { mutableStateOf(false) }
+    var showCollectiveBon by remember { mutableStateOf(false) }
     var noteTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var selectedMonthFilter by remember { mutableStateOf(currentMonthKey) } // monthKey or "ALL"
     var archiveExpanded by remember { mutableStateOf(false) }
+
+    val latestCostChangeByKey = remember(costHistory) {
+        costHistory.groupBy { it.productKey }.mapValues { (_, list) -> list.maxByOrNull { it.recordedAt } }
+    }
 
     val availableMonths = remember(items, currentMonthKey) {
         (listOf(currentMonthKey) + items.map { toIsoDate(it.transactionDate).take(7) })
@@ -809,6 +854,20 @@ private fun PulsaTabContent(
                         Text("Estimasi Laba", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.75f))
                         PrivacyAmountText(amount = totalMargin, isPrivacyEnabled = privacy, style = MoneySmallStyle, color = semantic.income)
                     }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = { showRebalanceDialog = true },
+                        modifier = Modifier.weight(1f).testTag("pulsa_rebalance_btn")
+                    ) { Text("Bagi Untung", maxLines = 1) }
+                    OutlinedButton(
+                        onClick = { showCollectiveBon = true },
+                        modifier = Modifier.weight(1f).testTag("pulsa_bon_kolektif_btn")
+                    ) { Text("Bon Kolektif", maxLines = 1) }
                 }
             }
         }
@@ -909,8 +968,10 @@ private fun PulsaTabContent(
             }
         } else {
             items(visibleItems, key = { "pulsa_${it.id}" }) { row ->
+                val key = buildPulsaProductKey(row.provider, row.product, row.nominal)
                 PulsaItemCard(
                     row = row,
+                    latestCostChange = latestCostChangeByKey[key],
                     customerNotes = customerNotes,
                     privacy = privacy,
                     onEditStatus = { editingStatusItem = row },
@@ -942,8 +1003,10 @@ private fun PulsaTabContent(
             }
             if (archiveExpanded) {
                 items(archivedOlderItems, key = { "pulsa_arch_${it.id}" }) { row ->
+                    val key = buildPulsaProductKey(row.provider, row.product, row.nominal)
                     PulsaItemCard(
                         row = row,
+                        latestCostChange = latestCostChangeByKey[key],
                         customerNotes = customerNotes,
                         privacy = privacy,
                         onEditStatus = { editingStatusItem = row },
@@ -1001,12 +1064,34 @@ private fun PulsaTabContent(
             onDismiss = { showMarkupCalc = false }
         )
     }
+
+    if (showRebalanceDialog) {
+        PulsaRebalanceDialog(
+            defaultNetProfit = totalMargin,
+            accounts = accounts,
+            onConfirm = { srcId, invId, persId, profit, rPct, iPct, pPct ->
+                onExecuteRebalance(srcId, invId, persId, profit, rPct, iPct, pPct)
+                showRebalanceDialog = false
+            },
+            onDismiss = { showRebalanceDialog = false }
+        )
+    }
+
+    if (showCollectiveBon) {
+        CollectiveBonSheet(
+            debts = debts,
+            pulsaTransactions = items,
+            onShowToast = onShowToast,
+            onDismiss = { showCollectiveBon = false }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PulsaItemCard(
     row: PulsaTransactionEntity,
+    latestCostChange: PulsaCostHistoryEntity?,
     customerNotes: List<CustomerNoteEntity>,
     privacy: Boolean,
     onEditStatus: () -> Unit,
@@ -1078,6 +1163,15 @@ private fun PulsaItemCard(
                                 text = "Modal direfund",
                                 textColor = semantic.transfer,
                                 containerColor = semantic.transferContainer
+                            )
+                        }
+                        if (latestCostChange != null && latestCostChange.diffAmount != 0L) {
+                            val isUp = latestCostChange.diffAmount > 0L
+                            val absDiff = kotlin.math.abs(latestCostChange.diffAmount)
+                            StatusPill(
+                                text = if (isUp) "Modal naik ${formatRupiah(absDiff)}" else "Modal turun ${formatRupiah(absDiff)}",
+                                textColor = if (isUp) semantic.expense else semantic.income,
+                                containerColor = if (isUp) semantic.expenseContainer else semantic.incomeContainer
                             )
                         }
                     }
@@ -1313,6 +1407,7 @@ private fun InvestmentTabContent(
 @Composable
 private fun DebtTabContent(
     debts: List<DebtEntity>,
+    pulsaTransactions: List<PulsaTransactionEntity>,
     debtPayments: List<DebtPaymentEntity>,
     customerNotes: List<CustomerNoteEntity>,
     accounts: List<AccountEntity>,
@@ -1334,6 +1429,8 @@ private fun DebtTabContent(
     var expandedHistoryIds by remember { mutableStateOf(setOf<Long>()) }
     var hidePaidInMain by remember { mutableStateOf(true) }
     var paidArchiveExpanded by remember { mutableStateOf(false) }
+    var showPayoffPlanner by remember { mutableStateOf(false) }
+    var showCollectiveBon by remember { mutableStateOf(false) }
 
     val activeDebts = remember(debts) { debts.filter { it.status != DebtStatus.LUNAS } }
     val paidDebts = remember(debts) { debts.filter { it.status == DebtStatus.LUNAS } }
@@ -1359,6 +1456,21 @@ private fun DebtTabContent(
                     Spacer(Modifier.height(4.dp))
                     PrivacyAmountText(amount = totalHutang, isPrivacyEnabled = privacy, style = MoneyMediumStyle, color = MaterialTheme.colorScheme.onErrorContainer)
                 }
+            }
+        }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = { showPayoffPlanner = true },
+                    modifier = Modifier.weight(1f).testTag("debt_payoff_planner_btn")
+                ) { Text("Rencana Bebas Hutang", maxLines = 1) }
+                OutlinedButton(
+                    onClick = { showCollectiveBon = true },
+                    modifier = Modifier.weight(1f).testTag("debt_bon_kolektif_btn")
+                ) { Text("Bon Kolektif", maxLines = 1) }
             }
         }
         item {
@@ -1516,6 +1628,22 @@ private fun DebtTabContent(
                 noteTarget = null
             },
             onDismiss = { noteTarget = null }
+        )
+    }
+
+    if (showPayoffPlanner) {
+        DebtPayoffPlannerDialog(
+            debts = debts,
+            onDismiss = { showPayoffPlanner = false }
+        )
+    }
+
+    if (showCollectiveBon) {
+        CollectiveBonSheet(
+            debts = debts,
+            pulsaTransactions = pulsaTransactions,
+            onShowToast = onShowToast,
+            onDismiss = { showCollectiveBon = false }
         )
     }
 }

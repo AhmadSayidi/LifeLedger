@@ -91,7 +91,9 @@ fun ActivityScreen(
     onToggleFreezeForDate: (Long, String) -> Unit,
     onAddFreezeToken: (Long) -> Unit,
     onSaveHabitAlarm: (HabitEntity, String, Boolean, String, Boolean, Boolean) -> Unit,
+    onMarkVacationLeave: (String, String) -> Unit = { _, _ -> },
     onDeleteHabit: (Long) -> Unit,
+    onDismissTip: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tabs = listOf("Mood", "Log Aktivitas", "Jadwal", "Kebiasaan")
@@ -140,6 +142,15 @@ fun ActivityScreen(
                 }
             }
 
+            com.example.ui.components.OnboardingTipBanner(
+                visible = !state.prefs.tooltipActivitySeen,
+                title = "Tips Aktivitas",
+                message = "Mood cukup dicatat 1x sehari (ketuk ulang untuk memperbarui). Di tab Kebiasaan kamu bisa atur alarm & mode libur streak.",
+                onDismiss = onDismissTip,
+                testTag = "tooltip_activity",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+
             when (selectedTab) {
                 0 -> MoodTabContent(state, onAddMoodQuick, onDeleteMood)
                 1 -> ActivityLogTabContent(state, onDeleteActivity)
@@ -153,6 +164,7 @@ fun ActivityScreen(
                     onToggleFreezeForDate = onToggleFreezeForDate,
                     onAddFreezeToken = onAddFreezeToken,
                     onSaveHabitAlarm = onSaveHabitAlarm,
+                    onMarkVacationLeave = onMarkVacationLeave,
                     onDeleteHabit = onDeleteHabit
                 )
             }
@@ -436,6 +448,7 @@ private fun HabitTabContent(
     onToggleFreezeForDate: (Long, String) -> Unit,
     onAddFreezeToken: (Long) -> Unit,
     onSaveHabitAlarm: (HabitEntity, String, Boolean, String, Boolean, Boolean) -> Unit,
+    onMarkVacationLeave: (String, String) -> Unit,
     onDeleteHabit: (Long) -> Unit
 ) {
     val semantic = LocalSemanticColors.current
@@ -516,7 +529,8 @@ private fun HabitTabContent(
                 habits = state.life.habits,
                 logs = state.life.habitLogs,
                 onToggleHabitForDate = onToggleHabitForDate,
-                onToggleFreezeForDate = onToggleFreezeForDate
+                onToggleFreezeForDate = onToggleFreezeForDate,
+                onMarkVacationLeave = onMarkVacationLeave
             )
         }
 

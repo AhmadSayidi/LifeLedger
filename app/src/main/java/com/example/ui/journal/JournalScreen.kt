@@ -73,6 +73,7 @@ fun JournalScreen(
     onDeleteJournal: (Long) -> Unit,
     onExportJournals: (entries: List<JournalEntryEntity>, labelSlug: String, asMarkdown: Boolean) -> Unit,
     onImportJournals: (Uri) -> Unit,
+    onDismissTip: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedDate by remember { mutableStateOf(todayIsoDate()) }
@@ -110,6 +111,17 @@ fun JournalScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (!state.prefs.tooltipJournalSeen) {
+                item {
+                    com.example.ui.components.OnboardingTipBanner(
+                        visible = true,
+                        title = "Tips Jurnal",
+                        message = "Semua catatan tersimpan aman di perangkat. Gunakan menu titik tiga (⋮) untuk export atau import jurnal .txt / .md.",
+                        onDismiss = onDismissTip,
+                        testTag = "tooltip_journal"
+                    )
+                }
+            }
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

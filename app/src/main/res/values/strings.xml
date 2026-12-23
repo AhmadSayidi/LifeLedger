@@ -9,4 +9,5 @@
     <string name="widget_daily_budget_desc">Sisa jatah uang aman harian dari anggaran bulanan dibagi sisa hari.</string>
     <string name="widget_minimal_label">LifeLedger: Minimalis 1 Baris</string>
     <string name="widget_minimal_desc">Mode hemat baterai tipis berisi saldo ringkas dan tombol + cepat (aktifkan di Pengaturan).</string>
+    <string name="notif_listener_label">LifeLedger Auto-Catat Transaksi</string>
 </resources>

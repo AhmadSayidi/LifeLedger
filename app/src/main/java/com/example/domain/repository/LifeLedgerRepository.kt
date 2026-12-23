@@ -19,11 +19,14 @@ import com.example.data.local.entity.HabitLogEntity
 import com.example.data.local.entity.InvestmentEntity
 import com.example.data.local.entity.JournalEntryEntity
 import com.example.data.local.entity.MoodLogEntity
+import com.example.data.local.entity.NotificationTxDraftEntity
+import com.example.data.local.entity.PulsaCostHistoryEntity
 import com.example.data.local.entity.PulsaTransactionEntity
 import com.example.data.local.entity.RecurringBillEntity
 import com.example.data.local.entity.SavingGoalEntity
 import com.example.data.local.entity.ScheduleEntity
 import com.example.data.local.entity.TransactionEntity
+import com.example.data.local.entity.buildPulsaProductKey
 import com.example.domain.usecase.HabitStreakCalculator
 import kotlinx.coroutines.flow.Flow
 
@@ -65,16 +68,55 @@ class LifeLedgerRepository(private val db: AppDatabase) {
     suspend fun getAllPulsaExternalIds(): Set<String> =
         db.pulsaTransactionDao().getAllExternalIds().toSet()
 
-    suspend fun savePulsaTransaction(item: PulsaTransactionEntity): Long =
+    suspend fun savePulsaTransaction(item: PulsaTransactionEntity): Long = db.withTransaction {
+        recordPulsaCostChangeLocked(item, source = "MANUAL")
         if (item.id == 0L) db.pulsaTransactionDao().insert(item)
         else {
             db.pulsaTransactionDao().update(item)
             item.id
         }
+    }
 
-    suspend fun importPulsaBatch(items: List<PulsaTransactionEntity>): Int =
-        if (items.isEmpty()) 0
-        else db.pulsaTransactionDao().insertAllIgnoreDuplicates(items).count { it != -1L }
+    suspend fun importPulsaBatch(items: List<PulsaTransactionEntity>): Int = db.withTransaction {
+        if (items.isEmpty()) return@withTransaction 0
+        items.forEach { recordPulsaCostChangeLocked(it, source = "EXCEL") }
+        db.pulsaTransactionDao().insertAllIgnoreDuplicates(items).count { it != -1L }
+    }
+
+    private suspend fun recordPulsaCostChangeLocked(
+        item: PulsaTransactionEntity,
+        source: String
+    ) {
+        val newCost = item.costPrice ?: return
+        if (newCost <= 0L) return
+        val key = buildPulsaProductKey(item.provider, item.product, item.nominal)
+        if (key == "||") return
+        val latestHistory = db.pulsaCostHistoryDao().getLatestForKey(key)
+        val previousCost = latestHistory?.newCost ?: run {
+            db.pulsaTransactionDao().getAllOnce()
+                .firstOrNull {
+                    it.id != item.id &&
+                        it.costPrice != null &&
+                        it.costPrice > 0L &&
+                        buildPulsaProductKey(it.provider, it.product, it.nominal) == key
+                }?.costPrice
+        }
+        if (previousCost != null && previousCost != newCost) {
+            db.pulsaCostHistoryDao().insert(
+                PulsaCostHistoryEntity(
+                    productKey = key,
+                    product = item.product,
+                    provider = item.provider,
+                    nominal = item.nominal,
+                    oldCost = previousCost,
+                    newCost = newCost,
+                    diffAmount = newCost - previousCost,
+                    source = source,
+                    recordedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
 
     suspend fun updatePulsaSellPrices(updates: List<PulsaTransactionEntity>) {
         if (updates.isEmpty()) return
@@ -194,6 +236,27 @@ class LifeLedgerRepository(private val db: AppDatabase) {
             db.transactionDao().deleteById(refundTxId)
             refundTxId = null
             isRefunded = false
+        }
+
+        val oldModal = current.costPrice
+        val newModal = updated.costPrice
+        if (oldModal != null && newModal != null && oldModal > 0L && newModal > 0L && oldModal != newModal) {
+            val key = buildPulsaProductKey(updated.provider, updated.product, updated.nominal)
+            db.pulsaCostHistoryDao().insert(
+                PulsaCostHistoryEntity(
+                    productKey = key,
+                    product = updated.product,
+                    provider = updated.provider,
+                    nominal = updated.nominal,
+                    oldCost = oldModal,
+                    newCost = newModal,
+                    diffAmount = newModal - oldModal,
+                    source = "MANUAL",
+                    recordedAt = System.currentTimeMillis()
+                )
+            )
+        } else {
+            recordPulsaCostChangeLocked(updated, source = "MANUAL")
         }
 
         db.pulsaTransactionDao().update(
@@ -604,6 +667,47 @@ class LifeLedgerRepository(private val db: AppDatabase) {
         }
     }
 
+    /**
+     * Marks/clears a calendar date as Libur / Sakit / Cuti across all active habits
+     * so streaks are preserved without consuming limited freeze tokens.
+     */
+    suspend fun setDateVacationFreezeForAllHabits(isoDate: String, reason: String) {
+        db.withTransaction {
+            val habits = db.habitDao().getAllHabitsOnce().filter { !it.isArchived }
+            val normalizedReason = reason.trim().uppercase()
+            habits.forEach { habit ->
+                val existing = db.habitDao().getLogForDate(habit.id, isoDate)
+                if (normalizedReason.isBlank()) {
+                    if (existing != null && existing.isFrozen && !existing.completed && existing.freezeReason.isNotBlank()) {
+                        db.habitDao().deleteLog(habit.id, isoDate)
+                        recalculateHabitStreakLocked(habit.id)
+                    }
+                } else {
+                    if (existing == null) {
+                        db.habitDao().insertLog(
+                            HabitLogEntity(
+                                habitId = habit.id,
+                                logDate = isoDate,
+                                completed = false,
+                                isFrozen = true,
+                                freezeReason = normalizedReason
+                            )
+                        )
+                        recalculateHabitStreakLocked(habit.id)
+                    } else if (!existing.completed) {
+                        db.habitDao().insertLog(
+                            existing.copy(
+                                isFrozen = true,
+                                freezeReason = normalizedReason
+                            )
+                        )
+                        recalculateHabitStreakLocked(habit.id)
+                    }
+                }
+            }
+        }
+    }
+
     // --- Jurnal ---
     val allJournalEntries: Flow<List<JournalEntryEntity>> = db.journalDao().observeAll()
     fun observeJournalByDate(isoDate: String): Flow<JournalEntryEntity?> = db.journalDao().observeByDate(isoDate)
@@ -674,4 +778,71 @@ class LifeLedgerRepository(private val db: AppDatabase) {
     suspend fun markRecurringBillPaid(id: Long, monthKey: String) =
         db.recurringBillDao().markPaidForMonth(id, monthKey)
     suspend fun deleteRecurringBill(id: Long) = db.recurringBillDao().deleteById(id)
+
+    // --- Phase 7: Pulsa Cost History & Notification Drafts ---
+    val allPulsaCostHistory: Flow<List<PulsaCostHistoryEntity>> = db.pulsaCostHistoryDao().observeAll()
+    val pendingNotificationDrafts: Flow<List<NotificationTxDraftEntity>> = db.notificationTxDraftDao().observePending()
+    suspend fun updateDraftStatus(id: Long, status: String) = db.notificationTxDraftDao().updateStatus(id, status)
+
+    // --- Quick Starter Templates (non-duplicating) ---
+    suspend fun loadQuickStarterTemplates(): Pair<Int, Int> = db.withTransaction {
+        val existingCats = db.categoryDao().getAllCategoriesOnce()
+            .filter { !it.isArchived }
+            .map { "${it.kind.name}:${it.name.trim().lowercase()}" }
+            .toSet()
+
+        val starterCategories = listOf(
+            CategoryEntity(name = "Makan", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "food", colorHex = "#B34B3E", isDefault = true),
+            CategoryEntity(name = "Transport", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "car", colorHex = "#3B6D8C", isDefault = true),
+            CategoryEntity(name = "Tagihan", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "bolt", colorHex = "#6C6382", isDefault = true),
+            CategoryEntity(name = "Hiburan", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "gift", colorHex = "#9B7438", isDefault = true),
+            CategoryEntity(name = "Gaji", kind = com.example.core.model.CategoryKind.PEMASUKAN, iconName = "salary", colorHex = "#3D6B57", isDefault = true)
+        ).filter { "${it.kind.name}:${it.name.trim().lowercase()}" !in existingCats }
+
+        if (starterCategories.isNotEmpty()) {
+            db.categoryDao().insertAll(starterCategories)
+        }
+
+        val existingHabits = db.habitDao().getAllHabitsOnce()
+            .filter { !it.isArchived }
+            .map { it.name.trim().lowercase() }
+            .toSet()
+
+        val starterHabits = listOf(
+            HabitEntity(
+                name = "Minum air",
+                description = "Minimal 8 gelas / 2 liter per hari",
+                iconName = "water",
+                colorHex = "#3B6D8C",
+                targetPerWeek = 7
+            ),
+            HabitEntity(
+                name = "Olahraga",
+                description = "Gerak badan ringan 20–30 menit",
+                iconName = "fitness",
+                colorHex = "#3D6B57",
+                targetPerWeek = 4
+            ),
+            HabitEntity(
+                name = "Tidur cukup",
+                description = "Istirahat 7–8 jam setiap malam",
+                iconName = "calm",
+                colorHex = "#6C6382",
+                targetPerWeek = 7
+            )
+        ).filter { it.name.trim().lowercase() !in existingHabits }
+
+        if (starterHabits.isNotEmpty()) {
+            db.habitDao().insertHabits(starterHabits)
+        }
+
+        starterCategories.size to starterHabits.size
+    }
+
+    // --- Fresh Start (wipe all Room data atomically) ---
+    suspend fun wipeAllUserData() {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            db.clearAllTables()
+        }
+    }
 }
