@@ -73,7 +73,7 @@ import com.example.data.local.entity.TransferPresetEntity
         GamificationProfileEntity::class,
         GamificationEventEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -355,6 +355,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11 = object : androidx.room.migration.Migration(10, 11) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE debts ADD COLUMN linkedSplitBillId TEXT")
+                db.execSQL("ALTER TABLE debts ADD COLUMN linkedSplitParticipantUid TEXT")
+            }
+        }
+
         fun build(context: Context): AppDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
@@ -370,7 +377,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_6_7,
                     MIGRATION_7_8,
                     MIGRATION_8_9,
-                    MIGRATION_9_10
+                    MIGRATION_9_10,
+                    MIGRATION_10_11
                 )
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()

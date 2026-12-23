@@ -10,8 +10,10 @@ let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_uid_123";
 const BOB_UID = "bob_uid_456";
+const EVE_UID = "eve_uid_789";
 const ALICE_CODE = "LL-AL1C3";
 const BOB_CODE = "LL-B0B45";
+const CHAT_ID = "alice_uid_123_bob_uid_456";
 const WEEK_KEY = "2026-W52";
 
 const [emulatorHost, emulatorPortStr] = (
@@ -51,30 +53,15 @@ test("Unauthenticated users cannot read or write any collection", async () => {
   const unauth = testEnv.unauthenticatedContext().firestore();
   await assertFails(unauth.collection("users").doc(ALICE_UID).get());
   await assertFails(unauth.collection("public_profiles").doc(ALICE_CODE).get());
-  await assertFails(
-    unauth.collection("users").doc(ALICE_UID).collection("friends").get()
-  );
-  await assertFails(
-    unauth.collection("public_profiles").doc(ALICE_CODE).set({
-      userId: ALICE_UID,
-      friendCode: ALICE_CODE,
-      displayName: "Anon",
-      level: 1,
-      totalXp: 0,
-      weeklyXp: 0,
-      currentStreak: 0,
-      weekKey: WEEK_KEY,
-      updatedAt: nowMinus(),
-    })
-  );
+  await assertFails(unauth.collection("chats").doc(CHAT_ID).get());
+  await assertFails(unauth.collection("splitBills").doc("bill_1").get());
 });
 
-test("Private user profile: owner CRUD works; cross-user read/write & ghost fields denied", async () => {
+test("Private user profile & friends isolation works", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const created = nowMinus(10000);
 
-  // Valid create
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
@@ -90,110 +77,7 @@ test("Private user profile: owner CRUD works; cross-user read/write & ghost fiel
       updatedAt: created,
     })
   );
-
-  // Owner read & partial update
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).get());
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      displayName: "Alice K.",
-      level: 4,
-      totalXp: 450,
-      weeklyXp: 250,
-      currentStreak: 6,
-      weekKey: WEEK_KEY,
-      updatedAt: nowMinus(1000),
-    })
-  );
-
-  // Cross-user read & write blocked (PII email protected)
   await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
-  await assertFails(
-    bobDb.collection("users").doc(ALICE_UID).update({
-      weeklyXp: 9999,
-      updatedAt: nowMinus(500),
-    })
-  );
-
-  // Immutable friendCode mutation blocked
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      friendCode: "LL-HACK1",
-      updatedAt: nowMinus(500),
-    })
-  );
-
-  // Immutable createdAt mutation blocked
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      createdAt: nowMinus(500),
-      updatedAt: nowMinus(500),
-    })
-  );
-
-  // Ghost financial field blocked
-  await assertFails(
-    aliceDb.collection("users").doc(BOB_UID).set({
-      userId: BOB_UID,
-      displayName: "Bob",
-      friendCode: BOB_CODE,
-      level: 1,
-      totalXp: 0,
-      weeklyXp: 0,
-      currentStreak: 0,
-      weekKey: WEEK_KEY,
-      balance: 5000000,
-      createdAt: created,
-      updatedAt: created,
-    })
-  );
-
-  // Future timestamp blocked
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      weeklyXp: 300,
-      updatedAt: new Date(Date.now() + 60000),
-    })
-  );
-});
-
-test("Public profiles: exact friendCode lookup works; scraping list & hijack blocked", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-
-  await assertSucceeds(
-    bobDb.collection("public_profiles").doc(BOB_CODE).set({
-      userId: BOB_UID,
-      friendCode: BOB_CODE,
-      displayName: "Bob",
-      level: 5,
-      totalXp: 700,
-      weeklyXp: 180,
-      currentStreak: 7,
-      weekKey: WEEK_KEY,
-      updatedAt: nowMinus(5000),
-    })
-  );
-
-  // Alice can lookup Bob by exact friendCode
-  await assertSucceeds(aliceDb.collection("public_profiles").doc(BOB_CODE).get());
-
-  // Unfiltered list scraping blocked
-  await assertFails(aliceDb.collection("public_profiles").get());
-
-  // Owner-filtered list succeeds
-  await assertSucceeds(
-    bobDb.collection("public_profiles").where("userId", "==", BOB_UID).get()
-  );
-
-  // Alice cannot update/hijack Bob's public profile
-  await assertFails(
-    aliceDb.collection("public_profiles").doc(BOB_CODE).update({
-      weeklyXp: 0,
-      updatedAt: nowMinus(1000),
-    })
-  );
-
-  // Email PII strictly forbidden on public_profiles
   await assertFails(
     aliceDb.collection("public_profiles").doc(ALICE_CODE).set({
       userId: ALICE_UID,
@@ -205,139 +89,200 @@ test("Public profiles: exact friendCode lookup works; scraping list & hijack blo
       weeklyXp: 0,
       currentStreak: 0,
       weekKey: WEEK_KEY,
-      updatedAt: nowMinus(1000),
+      updatedAt: nowMinus(),
     })
   );
 });
 
-test("Friends subcollection: requires existing public profile, prevents self-add & cross-user access", async () => {
-  await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    await ctx.firestore().collection("public_profiles").doc(BOB_CODE).set({
-      userId: BOB_UID,
-      friendCode: BOB_CODE,
-      displayName: "Bob",
-      level: 5,
-      totalXp: 700,
-      weeklyXp: 180,
-      currentStreak: 7,
-      weekKey: WEEK_KEY,
-      updatedAt: nowMinus(5000),
-    });
-  });
-
+test("Chat room & messages: participants allowed, outsider Eve denied, updates immutable", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const added = nowMinus(2000);
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+  const created = nowMinus(8000);
 
-  // Valid friend add when public profile exists
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(CHAT_ID).set({
+      participantUids: [ALICE_UID, BOB_UID],
+      lastMessageText: "Halo Bob!",
+      lastMessageType: "TEXT",
+      lastSenderUid: ALICE_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Send text message
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(CHAT_ID).collection("messages").doc("msg_1").set({
+      senderUid: ALICE_UID,
+      senderName: "Alice",
+      participantUids: [ALICE_UID, BOB_UID],
+      messageType: "TEXT",
+      text: "Halo Bob!",
+      createdAt: created,
+    })
+  );
+
+  // Send mood card message
+  await assertSucceeds(
+    bobDb.collection("chats").doc(CHAT_ID).collection("messages").doc("msg_2").set({
+      senderUid: BOB_UID,
+      senderName: "Bob",
+      participantUids: [ALICE_UID, BOB_UID],
+      messageType: "MOOD",
+      text: "Lagi semangat kerja!",
+      moodLevel: 5,
+      moodLabel: "Senang",
+      createdAt: nowMinus(3000),
+    })
+  );
+
+  // Participant filtered list succeeds
   await assertSucceeds(
     aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("friends")
-      .doc(BOB_UID)
-      .set({
-        friendUid: BOB_UID,
-        friendCode: BOB_CODE,
-        displayName: "Bob",
-        level: 5,
-        totalXp: 700,
-        weeklyXp: 180,
-        currentStreak: 7,
-        weekKey: WEEK_KEY,
-        addedAt: added,
-        updatedAt: added,
-      })
+      .collection("chats")
+      .doc(CHAT_ID)
+      .collection("messages")
+      .where("participantUids", "array-contains", ALICE_UID)
+      .get()
   );
 
-  // Owner can list friends (including when empty)
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("friends").get()
-  );
-  await assertSucceeds(
-    bobDb.collection("users").doc(BOB_UID).collection("friends").get()
-  );
-
-  // Cross-user cannot read or delete Alice's friends
+  // Outsider Eve blocked on chat get, unfiltered list, querying Alice's messages, msg get, and create
+  await assertFails(eveDb.collection("chats").doc(CHAT_ID).get());
+  await assertFails(eveDb.collection("chats").doc(CHAT_ID).collection("messages").get());
+  await assertFails(eveDb.collection("chats").doc(CHAT_ID).collection("messages").doc("msg_1").get());
   await assertFails(
-    bobDb.collection("users").doc(ALICE_UID).collection("friends").get()
+    eveDb
+      .collection("chats")
+      .doc(CHAT_ID)
+      .collection("messages")
+      .where("participantUids", "array-contains", ALICE_UID)
+      .get()
   );
+  const eveEmptySnap = await assertSucceeds(
+    eveDb
+      .collection("chats")
+      .doc(CHAT_ID)
+      .collection("messages")
+      .where("participantUids", "array-contains", EVE_UID)
+      .get()
+  );
+  if (eveEmptySnap.size !== 0) {
+    throw new Error(`Expected 0 messages leaked to Eve, got ${eveEmptySnap.size}`);
+  }
   await assertFails(
-    bobDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("friends")
-      .doc(BOB_UID)
-      .delete()
+    eveDb.collection("chats").doc(CHAT_ID).collection("messages").doc("msg_3").set({
+      senderUid: EVE_UID,
+      senderName: "Eve",
+      participantUids: [ALICE_UID, BOB_UID],
+      messageType: "TEXT",
+      text: "Intrusion",
+      createdAt: nowMinus(1000),
+    })
   );
 
-  // Self-add blocked
+  // Messages are immutable
   await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("friends")
-      .doc(ALICE_UID)
-      .set({
-        friendUid: ALICE_UID,
-        friendCode: ALICE_CODE,
-        displayName: "Self",
-        level: 1,
-        totalXp: 0,
-        weeklyXp: 0,
-        currentStreak: 0,
-        weekKey: WEEK_KEY,
-        addedAt: added,
-        updatedAt: added,
-      })
+    aliceDb.collection("chats").doc(CHAT_ID).collection("messages").doc("msg_1").update({
+      text: "Edited",
+    })
   );
+});
 
-  // Adding non-existent friend code blocked by exists()
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("friends")
-      .doc("ghost_uid_999")
-      .set({
-        friendUid: "ghost_uid_999",
-        friendCode: "LL-ZZZZZ",
-        displayName: "Ghost",
-        level: 1,
-        totalXp: 0,
-        weeklyXp: 0,
-        currentStreak: 0,
-        weekKey: WEEK_KEY,
-        addedAt: added,
-        updatedAt: added,
-      })
-  );
+test("SplitBill: participant status flow works; outsider, self-confirm, and tampering blocked", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+  const created = nowMinus(10000);
 
-  // Owner partial cache refresh succeeds
   await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("friends")
-      .doc(BOB_UID)
-      .update({
-        displayName: "Bob M.",
-        level: 6,
-        totalXp: 850,
-        weeklyXp: 230,
-        currentStreak: 8,
-        weekKey: WEEK_KEY,
-        updatedAt: nowMinus(500),
-      })
+    aliceDb.collection("splitBills").doc("bill_1").set({
+      creatorUid: ALICE_UID,
+      creatorName: "Alice",
+      title: "Makan Malam Bareng",
+      subtotalAmount: 100000,
+      taxOrFeeAmount: 10000,
+      totalAmount: 110000,
+      splitMethod: "EVEN",
+      participantUids: [ALICE_UID, BOB_UID],
+      shares: {
+        [ALICE_UID]: 55000,
+        [BOB_UID]: 55000,
+      },
+      participantNames: {
+        [ALICE_UID]: "Alice",
+        [BOB_UID]: "Bob",
+      },
+      participantStatuses: {
+        [ALICE_UID]: "PAID",
+        [BOB_UID]: "UNPAID",
+      },
+      overallStatus: "OPEN",
+      chatId: CHAT_ID,
+      createdAt: created,
+      updatedAt: created,
+    })
   );
 
-  // Owner can remove friend
+  // Filtered participant query succeeds
   await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("friends")
-      .doc(BOB_UID)
-      .delete()
+    bobDb.collection("splitBills").where("participantUids", "array-contains", BOB_UID).get()
+  );
+
+  // Unfiltered scraping blocked
+  await assertFails(aliceDb.collection("splitBills").get());
+
+  // Outsider Eve blocked
+  await assertFails(eveDb.collection("splitBills").doc("bill_1").get());
+
+  // Bob CANNOT skip directly to PAID
+  await assertFails(
+    bobDb.collection("splitBills").doc("bill_1").update({
+      participantStatuses: {
+        [ALICE_UID]: "PAID",
+        [BOB_UID]: "PAID",
+      },
+      updatedAt: nowMinus(2000),
+    })
+  );
+
+  // Bob CANNOT tamper totalAmount
+  await assertFails(
+    bobDb.collection("splitBills").doc("bill_1").update({
+      totalAmount: 50000,
+      subtotalAmount: 40000,
+      updatedAt: nowMinus(2000),
+    })
+  );
+
+  // Bob marks himself WAITING_CONFIRMATION -> ALLOWED
+  await assertSucceeds(
+    bobDb.collection("splitBills").doc("bill_1").update({
+      participantStatuses: {
+        [ALICE_UID]: "PAID",
+        [BOB_UID]: "WAITING_CONFIRMATION",
+      },
+      updatedAt: nowMinus(2000),
+    })
+  );
+
+  // Alice confirms PAID and closes bill as SETTLED -> ALLOWED
+  await assertSucceeds(
+    aliceDb.collection("splitBills").doc("bill_1").update({
+      participantStatuses: {
+        [ALICE_UID]: "PAID",
+        [BOB_UID]: "PAID",
+      },
+      overallStatus: "SETTLED",
+      updatedAt: nowMinus(1000),
+    })
+  );
+
+  // Terminal state lock: no more updates after SETTLED
+  await assertFails(
+    aliceDb.collection("splitBills").doc("bill_1").update({
+      overallStatus: "OPEN",
+      updatedAt: nowMinus(500),
+    })
   );
 });

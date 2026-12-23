@@ -5,54 +5,110 @@
       "description": "Profil akun privat milik pengguna (hanya dapat dibaca & diubah oleh pemilik). Berisi email serta ringkasan gamifikasi non-finansial.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Firebase Auth UID pemilik profil (immutable)." },
-        "displayName": { "type": "string", "description": "Nama tampilan pengguna (1..60 karakter)." },
-        "email": { "type": "string", "description": "Email akun Google pengguna (opsional, PII privat)." },
-        "friendCode": { "type": "string", "description": "Kode unik teman format LL-XXXXXX (immutable)." },
-        "level": { "type": "integer", "description": "Level gamifikasi lokal (1..999)." },
-        "totalXp": { "type": "integer", "description": "Total XP gamifikasi lokal." },
-        "weeklyXp": { "type": "integer", "description": "XP minggu berjalan untuk leaderboard." },
-        "currentStreak": { "type": "integer", "description": "Streak harian aktif saat ini." },
-        "weekKey": { "type": "string", "description": "Kunci minggu ISO (contoh: 2026-W52)." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Waktu dibuat (FieldValue.serverTimestamp(), immutable)." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Waktu sinkronisasi terakhir (FieldValue.serverTimestamp())." }
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "friendCode": { "type": "string" },
+        "level": { "type": "integer" },
+        "totalXp": { "type": "integer" },
+        "weeklyXp": { "type": "integer" },
+        "currentStreak": { "type": "integer" },
+        "weekKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "displayName", "friendCode", "level", "totalXp", "weeklyXp", "currentStreak", "weekKey", "createdAt", "updatedAt"]
     },
     "FriendEntry": {
       "title": "FriendEntry",
-      "description": "Relasi teman yang disimpan pada subkoleksi privat milik pemilik. Tidak berisi email maupun data keuangan.",
+      "description": "Relasi teman privat milik pemilik. Tidak berisi email maupun data keuangan.",
       "type": "object",
       "properties": {
-        "friendUid": { "type": "string", "description": "Firebase Auth UID teman (immutable, bukan diri sendiri)." },
-        "friendCode": { "type": "string", "description": "Kode unik teman format LL-XXXXXX (immutable)." },
-        "displayName": { "type": "string", "description": "Nama tampilan teman (snapshot cache offline)." },
-        "level": { "type": "integer", "description": "Level teman (snapshot cache offline)." },
-        "totalXp": { "type": "integer", "description": "Total XP teman (snapshot cache offline)." },
-        "weeklyXp": { "type": "integer", "description": "XP mingguan teman (snapshot cache offline)." },
-        "currentStreak": { "type": "integer", "description": "Streak harian teman (snapshot cache offline)." },
-        "weekKey": { "type": "string", "description": "Kunci minggu ISO untuk validasi weeklyXp." },
-        "addedAt": { "type": "string", "format": "date-time", "description": "Waktu ditambahkan (FieldValue.serverTimestamp(), immutable)." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Waktu cache diperbarui (FieldValue.serverTimestamp())." }
+        "friendUid": { "type": "string" },
+        "friendCode": { "type": "string" },
+        "displayName": { "type": "string" },
+        "level": { "type": "integer" },
+        "totalXp": { "type": "integer" },
+        "weeklyXp": { "type": "integer" },
+        "currentStreak": { "type": "integer" },
+        "weekKey": { "type": "string" },
+        "addedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["friendUid", "friendCode", "displayName", "level", "totalXp", "weeklyXp", "currentStreak", "weekKey", "addedAt", "updatedAt"]
     },
     "PublicProfile": {
       "title": "PublicProfile",
-      "description": "Kartu publik non-PII yang diakses khusus menggunakan exact friendCode (tanpa email, tanpa saldo/transaksi/omzet pulsa).",
+      "description": "Kartu publik non-PII yang diakses khusus menggunakan exact friendCode.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Firebase Auth UID pemilik kartu publik (immutable)." },
-        "friendCode": { "type": "string", "description": "Kode unik teman dan document ID (immutable)." },
-        "displayName": { "type": "string", "description": "Nama tampilan publik." },
-        "level": { "type": "integer", "description": "Level gamifikasi saat ini." },
-        "totalXp": { "type": "integer", "description": "Total XP gamifikasi." },
-        "weeklyXp": { "type": "integer", "description": "XP minggu berjalan." },
-        "currentStreak": { "type": "integer", "description": "Streak harian aktif." },
-        "weekKey": { "type": "string", "description": "Kunci minggu ISO (contoh: 2026-W52)." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Waktu pembaruan terakhir (FieldValue.serverTimestamp())." }
+        "userId": { "type": "string" },
+        "friendCode": { "type": "string" },
+        "displayName": { "type": "string" },
+        "level": { "type": "integer" },
+        "totalXp": { "type": "integer" },
+        "weeklyXp": { "type": "integer" },
+        "currentStreak": { "type": "integer" },
+        "weekKey": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "friendCode", "displayName", "level", "totalXp", "weeklyXp", "currentStreak", "weekKey", "updatedAt"]
+    },
+    "ChatRoom": {
+      "title": "ChatRoom",
+      "description": "Ruang chat 1-on-1 antar teman terhubung.",
+      "type": "object",
+      "properties": {
+        "participantUids": { "type": "array", "description": "Tepat 2 UID partisipan." },
+        "lastMessageText": { "type": "string" },
+        "lastMessageType": { "type": "string", "enum": ["TEXT", "MOOD", "SPLIT_BILL"] },
+        "lastSenderUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participantUids", "lastMessageText", "lastMessageType", "lastSenderUid", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Pesan teks, kartu mood harian, atau tautan kartu Split Bill di ruang chat.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "participantUids": { "type": "array", "description": "Denormalisasi UID partisipan dari ruang chat." },
+        "messageType": { "type": "string", "enum": ["TEXT", "MOOD", "SPLIT_BILL"] },
+        "text": { "type": "string" },
+        "moodLevel": { "type": "integer" },
+        "moodLabel": { "type": "string" },
+        "splitBillId": { "type": "string" },
+        "splitBillTitle": { "type": "string" },
+        "splitBillTotal": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "participantUids", "messageType", "text", "createdAt"]
+    },
+    "SplitBill": {
+      "title": "SplitBill",
+      "description": "Catatan patungan real-time yang hanya dapat dibaca/diakses oleh pembuat dan partisipan.",
+      "type": "object",
+      "properties": {
+        "creatorUid": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "title": { "type": "string" },
+        "subtotalAmount": { "type": "integer" },
+        "taxOrFeeAmount": { "type": "integer" },
+        "totalAmount": { "type": "integer" },
+        "splitMethod": { "type": "string", "enum": ["EVEN", "CUSTOM"] },
+        "participantUids": { "type": "array" },
+        "shares": { "type": "object" },
+        "participantNames": { "type": "object" },
+        "participantStatuses": { "type": "object" },
+        "overallStatus": { "type": "string", "enum": ["OPEN", "SETTLED"] },
+        "chatId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["creatorUid", "creatorName", "title", "subtotalAmount", "taxOrFeeAmount", "totalAmount", "splitMethod", "participantUids", "shares", "participantNames", "participantStatuses", "overallStatus", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -66,7 +122,19 @@
     },
     "/public_profiles/{friendCode}": {
       "schema": { "$ref": "#/entities/PublicProfile" },
-      "description": "Kartu profil publik non-PII untuk pencarian tepat berdasarkan kode teman dan pembaruan leaderboard."
+      "description": "Kartu profil publik non-PII untuk pencarian tepat berdasarkan kode teman."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatRoom" },
+      "description": "Metadata ruang chat 1-on-1 antar 2 teman."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Riwayat pesan real-time dengan participantUids terdenormalisasi."
+    },
+    "/splitBills/{billId}": {
+      "schema": { "$ref": "#/entities/SplitBill" },
+      "description": "Tagihan patungan (Split Bill) real-time yang hanya dibagikan ke partisipan terkait."
     }
   }
 }

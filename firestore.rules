@@ -20,7 +20,7 @@ service cloud.firestore {
     function isValidId(id) {
       return id is string &&
         id.size() >= 1 &&
-        id.size() <= 128 &&
+        id.size() <= 260 &&
         id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
@@ -44,7 +44,7 @@ service cloud.firestore {
       return resource.data;
     }
 
-    // --- Validation Blueprints (NO financial / balance / pulsa fields permitted) ---
+    // --- Validation Blueprints (NO personal balances / pulsa revenue permitted) ---
     function isValidUserProfile(data, userId) {
       return data.userId is string && data.userId == userId &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
@@ -81,6 +81,55 @@ service cloud.firestore {
         data.weeklyXp is int && data.weeklyXp >= 0 && data.weeklyXp <= 10000000 &&
         data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 100000 &&
         isValidWeekKey(data.weekKey) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatRoom(data) {
+      return data.participantUids is list &&
+        data.participantUids.size() == 2 &&
+        data.participantUids[0] is string &&
+        data.participantUids[1] is string &&
+        data.participantUids[0] != data.participantUids[1] &&
+        data.lastMessageText is string && data.lastMessageText.size() <= 300 &&
+        data.lastMessageType is string && data.lastMessageType in ['TEXT', 'MOOD', 'SPLIT_BILL'] &&
+        data.lastSenderUid is string && data.lastSenderUid in data.participantUids &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatMessage(data) {
+      return data.senderUid is string &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+        data.participantUids is list &&
+        data.participantUids.size() == 2 &&
+        data.participantUids[0] is string &&
+        data.participantUids[1] is string &&
+        data.messageType is string && data.messageType in ['TEXT', 'MOOD', 'SPLIT_BILL'] &&
+        data.text is string && data.text.size() <= 500 &&
+        (!('moodLevel' in data) || data.moodLevel == null || (data.moodLevel is int && data.moodLevel >= 1 && data.moodLevel <= 5)) &&
+        (!('moodLabel' in data) || data.moodLabel == null || (data.moodLabel is string && data.moodLabel.size() <= 40)) &&
+        (!('splitBillId' in data) || data.splitBillId == null || (data.splitBillId is string && data.splitBillId.size() <= 128)) &&
+        (!('splitBillTitle' in data) || data.splitBillTitle == null || (data.splitBillTitle is string && data.splitBillTitle.size() <= 100)) &&
+        (!('splitBillTotal' in data) || data.splitBillTotal == null || (data.splitBillTotal is int && data.splitBillTotal >= 0 && data.splitBillTotal <= 1100000000)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidSplitBill(data) {
+      return data.creatorUid is string && isValidId(data.creatorUid) &&
+        data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 60 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.subtotalAmount is int && data.subtotalAmount >= 1 && data.subtotalAmount <= 1000000000 &&
+        data.taxOrFeeAmount is int && data.taxOrFeeAmount >= 0 && data.taxOrFeeAmount <= 100000000 &&
+        data.totalAmount is int && data.totalAmount == data.subtotalAmount + data.taxOrFeeAmount &&
+        data.splitMethod is string && data.splitMethod in ['EVEN', 'CUSTOM'] &&
+        data.participantUids is list && data.participantUids.size() >= 2 && data.participantUids.size() <= 20 &&
+        data.creatorUid in data.participantUids &&
+        data.shares is map && data.shares.size() == data.participantUids.size() &&
+        data.participantNames is map && data.participantNames.size() == data.participantUids.size() &&
+        data.participantStatuses is map && data.participantStatuses.size() == data.participantUids.size() &&
+        data.overallStatus is string && data.overallStatus in ['OPEN', 'SETTLED'] &&
+        (!('chatId' in data) || data.chatId == null || (data.chatId is string && data.chatId.size() <= 260)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -179,6 +228,104 @@ service cloud.firestore {
       allow delete: if isSignedIn() &&
         isValidFriendCode(friendCode) &&
         existing().userId == request.auth.uid;
+    }
+
+    // 4. Friend 1-on-1 Chat Rooms (strictly limited to 2 participants)
+    match /chats/{chatId} {
+      allow get: if isValidId(chatId) && isSignedIn() && request.auth.uid in existing().participantUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+
+      allow create: if isValidId(chatId) &&
+        isSignedIn() &&
+        incoming().keys().hasAll(['participantUids', 'lastMessageText', 'lastMessageType', 'lastSenderUid', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['participantUids', 'lastMessageText', 'lastMessageType', 'lastSenderUid', 'createdAt', 'updatedAt']) &&
+        isValidChatRoom(incoming()) &&
+        request.auth.uid in incoming().participantUids &&
+        incoming().lastSenderUid == request.auth.uid;
+
+      allow update: if isValidChatRoom(incoming()) &&
+        isValidId(chatId) &&
+        isSignedIn() &&
+        request.auth.uid in existing().participantUids &&
+        incoming().participantUids == existing().participantUids &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().lastSenderUid == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'lastMessageText', 'lastMessageType', 'lastSenderUid', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      // Messages subcollection with denormalized participantUids (no parent get() on list)
+      match /messages/{messageId} {
+        allow get: if isValidId(chatId) && isValidId(messageId) && isSignedIn() && request.auth.uid in existing().participantUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+
+        allow create: if isValidId(chatId) &&
+          isValidId(messageId) &&
+          isSignedIn() &&
+          incoming().keys().hasAll(['senderUid', 'senderName', 'participantUids', 'messageType', 'text', 'createdAt']) &&
+          incoming().keys().hasOnly([
+            'senderUid', 'senderName', 'participantUids', 'messageType', 'text',
+            'moodLevel', 'moodLabel', 'splitBillId', 'splitBillTitle', 'splitBillTotal', 'createdAt'
+          ]) &&
+          isValidChatMessage(incoming()) &&
+          incoming().senderUid == request.auth.uid &&
+          request.auth.uid in incoming().participantUids &&
+          exists(/databases/$(database)/documents/chats/$(chatId)) &&
+          incoming().participantUids == get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids;
+
+        allow update: if false;
+        allow delete: if isValidId(chatId) && isValidId(messageId) && isSignedIn() && existing().senderUid == request.auth.uid;
+      }
+    }
+
+    // 5. Real-Time Split Bills (visible strictly to participating UIDs only)
+    match /splitBills/{billId} {
+      allow get: if isValidId(billId) && isSignedIn() && request.auth.uid in existing().participantUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+
+      allow create: if isValidId(billId) &&
+        isSignedIn() &&
+        incoming().keys().hasAll([
+          'creatorUid', 'creatorName', 'title', 'subtotalAmount', 'taxOrFeeAmount',
+          'totalAmount', 'splitMethod', 'participantUids', 'shares',
+          'participantNames', 'participantStatuses', 'overallStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'creatorUid', 'creatorName', 'title', 'subtotalAmount', 'taxOrFeeAmount',
+          'totalAmount', 'splitMethod', 'participantUids', 'shares',
+          'participantNames', 'participantStatuses', 'overallStatus', 'chatId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidSplitBill(incoming()) &&
+        incoming().creatorUid == request.auth.uid &&
+        incoming().overallStatus == 'OPEN';
+
+      allow update: if isValidSplitBill(incoming()) &&
+        isValidId(billId) &&
+        isSignedIn() &&
+        existing().overallStatus == 'OPEN' &&
+        incoming().creatorUid == existing().creatorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().participantUids == existing().participantUids &&
+        (
+          // Action 1: Participant marks ONLY their own status as WAITING_CONFIRMATION
+          (
+            request.auth.uid in existing().participantUids &&
+            request.auth.uid != existing().creatorUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['participantStatuses', 'updatedAt']) &&
+            incoming().participantStatuses.diff(existing().participantStatuses).affectedKeys().hasOnly([request.auth.uid]) &&
+            existing().participantStatuses[request.auth.uid] == 'UNPAID' &&
+            incoming().participantStatuses[request.auth.uid] == 'WAITING_CONFIRMATION'
+          ) ||
+          // Action 2: Creator confirms payment (PAID) and optionally closes bill (SETTLED)
+          (
+            request.auth.uid == existing().creatorUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['participantStatuses', 'overallStatus', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(billId) && isSignedIn() && existing().creatorUid == request.auth.uid;
     }
   }
 }

@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Star
@@ -77,9 +80,11 @@ import androidx.credentials.CredentialManager
 import com.example.core.util.formatTimeOnly
 import com.example.data.social.LeaderboardEntry
 import com.example.data.social.RemoteFriendEntry
+import com.example.data.social.RemoteSplitBill
 import com.example.data.social.SocialUiState
 import com.example.data.social.SocialUtils
 import com.example.data.social.onGoogleSignInClicked
+import com.example.data.social.shareSplitBillViaWhatsApp
 import com.example.data.social.signOutGoogleAccount
 import com.example.domain.usecase.GamificationEngine
 import com.example.ui.components.EmptyStateCard
@@ -92,12 +97,25 @@ fun SocialScreen(
     state: MainUiState,
     socialState: SocialUiState,
     snackbarHostState: SnackbarHostState,
+    initialTab: Int = 0,
+    splitBills: List<RemoteSplitBill> = emptyList(),
     onAuthSucceeded: () -> Unit,
     onSignedOut: () -> Unit,
     onAddFriendByCode: (String, () -> Unit) -> Unit,
     onRemoveFriend: (String) -> Unit,
     onRefreshSocial: () -> Unit,
     onUpdateDisplayName: (String) -> Unit,
+    onOpenChatWithFriend: (RemoteFriendEntry) -> Unit = {},
+    onCreateSplitBill: (
+        title: String,
+        subtotal: Long,
+        taxOrFee: Long,
+        splitMethod: String,
+        participantsWithShares: Map<String, Pair<String, Long>>,
+        onSuccess: () -> Unit
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onMarkSplitBillWaitingPaid: (RemoteSplitBill) -> Unit = {},
+    onConfirmSplitBillPaid: (RemoteSplitBill, String, Long?) -> Unit = { _, _, _ -> },
     onShowToast: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -106,12 +124,13 @@ fun SocialScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     var isSigningIn by remember { mutableStateOf(false) }
     var friendCodeInput by remember { mutableStateOf("") }
     var showEditNameDialog by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf("") }
     var pendingDeleteFriend by remember { mutableStateOf<RemoteFriendEntry?>(null) }
+    var showCreateSplitBill by remember { mutableStateOf(false) }
 
     val gProfile = state.gamification.profile
     val localLevelInfo = remember(gProfile.totalXp) {
@@ -202,7 +221,7 @@ fun SocialScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Sosial & Teman", style = MaterialTheme.typography.headlineSmall)
                             Text(
-                                text = "Leaderboard XP mingguan bersama teman",
+                                text = "Leaderboard XP, chat teman & Split Bill real-time",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -590,59 +609,118 @@ fun SocialScreen(
                         }
                     }
 
-                    // Tabs: Leaderboard | Teman
+                    // Tabs: Leaderboard | Teman | Split Bill
                     item {
                         TabRow(selectedTabIndex = selectedTab) {
                             Tab(
                                 selected = selectedTab == 0,
                                 onClick = { selectedTab = 0 },
                                 modifier = Modifier.testTag("social_tab_leaderboard"),
-                                text = { Text("Leaderboard") },
+                                text = { Text("XP", maxLines = 1) },
                                 icon = { Icon(Icons.Outlined.EmojiEvents, contentDescription = null, modifier = Modifier.size(18.dp)) }
                             )
                             Tab(
                                 selected = selectedTab == 1,
                                 onClick = { selectedTab = 1 },
                                 modifier = Modifier.testTag("social_tab_friends"),
-                                text = { Text("Teman (${socialState.friends.size})") },
+                                text = { Text("Teman (${socialState.friends.size})", maxLines = 1) },
                                 icon = { Icon(Icons.Outlined.Group, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                            )
+                            Tab(
+                                selected = selectedTab == 2,
+                                onClick = { selectedTab = 2 },
+                                modifier = Modifier.testTag("social_tab_split_bills"),
+                                text = { Text("Bill (${splitBills.size})", maxLines = 1) },
+                                icon = { Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp)) }
                             )
                         }
                     }
 
-                    if (selectedTab == 0) {
-                        item {
-                            Text(
-                                text = "Peringkat XP Mingguan • $currentWeekKey",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        itemsIndexed(
-                            items = leaderboard,
-                            key = { _, item -> "lb_${item.uid}" }
-                        ) { index, entry ->
-                            LeaderboardRowCard(rank = index + 1, entry = entry)
-                        }
-                    } else {
-                        if (socialState.friends.isEmpty()) {
+                    when (selectedTab) {
+                        0 -> {
                             item {
-                                EmptyStateCard(
-                                    icon = Icons.Outlined.Group,
-                                    title = "Belum ada teman terhubung",
-                                    subtitle = "Bagikan kode ${socialState.friendCode} atau masukkan kode temanmu di atas untuk mulai bersaing sehat!"
+                                Text(
+                                    text = "Peringkat XP Mingguan • $currentWeekKey",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        } else {
-                            items(
-                                items = socialState.friends,
-                                key = { "friend_${it.friendUid}" }
-                            ) { friend ->
-                                FriendListItemCard(
-                                    friend = friend,
-                                    currentWeekKey = currentWeekKey,
-                                    onRemoveClick = { pendingDeleteFriend = friend }
-                                )
+                            itemsIndexed(
+                                items = leaderboard,
+                                key = { _, item -> "lb_${item.uid}" }
+                            ) { index, entry ->
+                                LeaderboardRowCard(rank = index + 1, entry = entry)
+                            }
+                        }
+                        1 -> {
+                            if (socialState.friends.isEmpty()) {
+                                item {
+                                    EmptyStateCard(
+                                        icon = Icons.Outlined.Group,
+                                        title = "Belum ada teman terhubung",
+                                        subtitle = "Bagikan kode ${socialState.friendCode} atau masukkan kode temanmu di atas untuk mulai chat & Split Bill!"
+                                    )
+                                }
+                            } else {
+                                item {
+                                    Text(
+                                        text = "Ketuk nama teman untuk membuka ruang chat & kirim Split Bill.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                items(
+                                    items = socialState.friends,
+                                    key = { "friend_${it.friendUid}" }
+                                ) { friend ->
+                                    FriendListItemCard(
+                                        friend = friend,
+                                        currentWeekKey = currentWeekKey,
+                                        onChatClick = { onOpenChatWithFriend(friend) },
+                                        onRemoveClick = { pendingDeleteFriend = friend }
+                                    )
+                                }
+                            }
+                        }
+                        else -> {
+                            item {
+                                Button(
+                                    onClick = { showCreateSplitBill = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("social_create_split_bill_btn")
+                                ) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Buat Split Bill")
+                                }
+                            }
+                            if (splitBills.isEmpty()) {
+                                item {
+                                    EmptyStateCard(
+                                        icon = Icons.Outlined.ReceiptLong,
+                                        title = "Belum ada Split Bill",
+                                        subtitle = "Buat patungan dengan teman yang sudah terhubung. Piutang lokal otomatis tercatat & bisa dibagikan ke WhatsApp."
+                                    )
+                                }
+                            } else {
+                                items(
+                                    items = splitBills,
+                                    key = { "bill_${it.billId}" }
+                                ) { bill ->
+                                    SplitBillCard(
+                                        bill = bill,
+                                        currentUid = socialState.uid,
+                                        accounts = state.finance.accounts,
+                                        onMarkWaitingPaid = { onMarkSplitBillWaitingPaid(bill) },
+                                        onConfirmParticipantPaid = { pUid, accId ->
+                                            onConfirmSplitBillPaid(bill, pUid, accId)
+                                        },
+                                        onShareWhatsApp = {
+                                            shareSplitBillViaWhatsApp(context, bill) { msg -> onShowToast(msg) }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -695,6 +773,21 @@ fun SocialScreen(
             dismissButton = {
                 OutlinedButton(onClick = { pendingDeleteFriend = null }) { Text("Batal") }
             }
+        )
+    }
+
+    if (showCreateSplitBill && socialState.isSignedIn) {
+        CreateSplitBillDialog(
+            currentUid = socialState.uid,
+            currentDisplayName = socialState.displayName.ifBlank { "Kamu" },
+            friends = socialState.friends,
+            onSubmit = { title, subtotal, tax, method, participants ->
+                onCreateSplitBill(title, subtotal, tax, method, participants) {
+                    showCreateSplitBill = false
+                    selectedTab = 2
+                }
+            },
+            onDismiss = { showCreateSplitBill = false }
         )
     }
 }
@@ -812,14 +905,25 @@ private fun LeaderboardRowCard(rank: Int, entry: LeaderboardEntry) {
 private fun FriendListItemCard(
     friend: RemoteFriendEntry,
     currentWeekKey: String,
+    onChatClick: () -> Unit,
     onRemoveClick: () -> Unit
 ) {
     val weekXp = SocialUtils.effectiveWeeklyXp(friend.weeklyXp, friend.weekKey, currentWeekKey)
-    LedgerCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)) {
+    Surface(
+        onClick = onChatClick,
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("friend_card_${friend.friendUid}")
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -845,6 +949,13 @@ private fun FriendListItemCard(
                     text = "${friend.friendCode} • LV ${friend.level} • Streak ${friend.currentStreak}h • $weekXp XP mgg",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = onChatClick) {
+                Icon(
+                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                    contentDescription = "Chat dengan ${friend.displayName}",
+                    tint = MaterialTheme.colorScheme.primary
                 )
             }
             IconButton(onClick = onRemoveClick) {

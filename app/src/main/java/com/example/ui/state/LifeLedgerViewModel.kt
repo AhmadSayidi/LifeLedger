@@ -53,6 +53,10 @@ import com.example.data.local.entity.TransactionEntity
 import com.example.data.local.entity.TransferPresetEntity
 import com.example.data.local.entity.GamificationEventEntity
 import com.example.data.local.entity.GamificationProfileEntity
+import com.example.data.social.RemoteChatMessage
+import com.example.data.social.RemoteFriendEntry
+import com.example.data.social.RemoteSplitBill
+import com.example.data.social.SocialConstants
 import com.example.data.social.SocialUiState
 import com.example.data.social.friendlyFirestoreMessage
 import com.example.domain.usecase.BalanceCalculator
@@ -103,11 +107,26 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     val showPulsaPriceReview: StateFlow<Boolean> = _showPulsaPriceReview.asStateFlow()
 
     private val socialRepo by lazy { container.socialRepository }
+    private val chatSplitRepo by lazy { container.chatSplitBillRepository }
 
     private val _socialState = MutableStateFlow(SocialUiState())
     val socialState: StateFlow<SocialUiState> = _socialState.asStateFlow()
 
+    private val _splitBills = MutableStateFlow<List<RemoteSplitBill>>(emptyList())
+    val splitBills: StateFlow<List<RemoteSplitBill>> = _splitBills.asStateFlow()
+
+    private val _activeChatFriend = MutableStateFlow<RemoteFriendEntry?>(null)
+    val activeChatFriend: StateFlow<RemoteFriendEntry?> = _activeChatFriend.asStateFlow()
+
+    private val _activeChatMessages = MutableStateFlow<List<RemoteChatMessage>>(emptyList())
+    val activeChatMessages: StateFlow<List<RemoteChatMessage>> = _activeChatMessages.asStateFlow()
+
+    private val _chatError = MutableStateFlow<String?>(null)
+    val chatError: StateFlow<String?> = _chatError.asStateFlow()
+
     private var friendsObserveJob: Job? = null
+    private var splitBillsObserveJob: Job? = null
+    private var chatMessagesObserveJob: Job? = null
     private var lastSyncedStatsSignature: String = ""
     private var authStateListener: FirebaseAuth.AuthStateListener? = null
     private var activeAuth: FirebaseAuth? = null
@@ -1426,6 +1445,14 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     private fun detachFriendsListener() {
         friendsObserveJob?.cancel()
         friendsObserveJob = null
+        splitBillsObserveJob?.cancel()
+        splitBillsObserveJob = null
+        chatMessagesObserveJob?.cancel()
+        chatMessagesObserveJob = null
+        _splitBills.value = emptyList()
+        _activeChatMessages.value = emptyList()
+        _activeChatFriend.value = null
+        _chatError.value = null
     }
 
     private fun attachFriendsListener(uid: String) {
@@ -1448,6 +1475,41 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                             friends = friends,
                             errorMessage = null
                         )
+                    }
+                }
+        }
+        splitBillsObserveJob = viewModelScope.launch {
+            chatSplitRepo.observeSplitBills(uid)
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    _socialState.update {
+                        it.copy(errorMessage = friendlyFirestoreMessage(fsError ?: error))
+                    }
+                }
+                .collect { bills ->
+                    _splitBills.value = bills
+                    // Auto-create local Room Piutang for bills created by current user (idempotent)
+                    bills.filter { it.creatorUid == uid }.forEach { bill ->
+                        bill.participantUids
+                            .filter { it != uid }
+                            .forEach { pUid ->
+                                val status = bill.participantStatuses[pUid] ?: SocialConstants.STATUS_UNPAID
+                                if (status != SocialConstants.STATUS_PAID) {
+                                    val share = bill.shares[pUid] ?: 0L
+                                    if (share > 0L) {
+                                        repo.createSplitBillPiutangIfAbsent(
+                                            billId = bill.billId,
+                                            participantUid = pUid,
+                                            personName = bill.participantNames[pUid] ?: "Teman",
+                                            amount = share,
+                                            note = "Split Bill: ${bill.title}"
+                                        )
+                                    }
+                                }
+                            }
                     }
                 }
         }
@@ -1565,6 +1627,156 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         }.onFailure { err ->
             _toastMessage.emit(friendlyFirestoreMessage(err))
         }
+    }
+
+    // --- Real-Time Chat & Split Bill (Tahap 2) ---
+    fun openChatWithFriend(friend: RemoteFriendEntry) {
+        val currentUid = _socialState.value.uid
+        if (currentUid.isBlank()) return
+        _activeChatFriend.value = friend
+        _activeChatMessages.value = emptyList()
+        _chatError.value = null
+        chatMessagesObserveJob?.cancel()
+        val chatId = SocialConstants.buildChatId(currentUid, friend.friendUid)
+        chatMessagesObserveJob = viewModelScope.launch {
+            chatSplitRepo.observeMessages(chatId, currentUid)
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    _chatError.value = "Mode offline atau koneksi bermasalah: ${friendlyFirestoreMessage(fsError ?: error)}"
+                }
+                .collect { msgs ->
+                    _chatError.value = null
+                    _activeChatMessages.value = msgs
+                }
+        }
+    }
+
+    fun closeChat() {
+        chatMessagesObserveJob?.cancel()
+        chatMessagesObserveJob = null
+        _activeChatFriend.value = null
+        _activeChatMessages.value = emptyList()
+        _chatError.value = null
+    }
+
+    fun sendChatText(friendUid: String, text: String) = viewModelScope.launch {
+        val senderName = _socialState.value.displayName.ifBlank { "Pengguna" }
+        chatSplitRepo.sendChatMessage(
+            friendUid = friendUid,
+            senderName = senderName,
+            messageType = SocialConstants.MSG_TEXT,
+            text = text
+        ).onFailure { err ->
+            val msg = friendlyFirestoreMessage(err)
+            _chatError.value = msg
+            _toastMessage.emit(msg)
+        }
+    }
+
+    fun shareMoodInChat(friendUid: String, level: Int, label: String, note: String) = viewModelScope.launch {
+        val senderName = _socialState.value.displayName.ifBlank { "Pengguna" }
+        chatSplitRepo.sendChatMessage(
+            friendUid = friendUid,
+            senderName = senderName,
+            messageType = SocialConstants.MSG_MOOD,
+            text = note,
+            moodLevel = level,
+            moodLabel = label
+        ).onSuccess {
+            _toastMessage.emit("Kartu mood terkirim ke chat.")
+        }.onFailure { err ->
+            val msg = friendlyFirestoreMessage(err)
+            _chatError.value = msg
+            _toastMessage.emit(msg)
+        }
+    }
+
+    fun createSplitBill(
+        title: String,
+        subtotalAmount: Long,
+        taxOrFeeAmount: Long,
+        splitMethod: String,
+        participantsWithShares: Map<String, Pair<String, Long>>,
+        originFriendUid: String? = null,
+        onSuccess: () -> Unit = {}
+    ) = viewModelScope.launch {
+        val social = _socialState.value
+        val uid = social.uid
+        if (uid.isBlank()) {
+            _toastMessage.emit("Silakan masuk dengan Google terlebih dahulu.")
+            return@launch
+        }
+        val creatorName = social.displayName.ifBlank { "Pengguna" }
+        chatSplitRepo.createSplitBill(
+            creatorName = creatorName,
+            title = title,
+            subtotalAmount = subtotalAmount,
+            taxOrFeeAmount = taxOrFeeAmount,
+            splitMethod = splitMethod,
+            participantsWithShares = participantsWithShares,
+            originFriendUid = originFriendUid
+        ).onSuccess { bill ->
+            // Immediately sync local Room Piutang for every friend participant
+            bill.participantUids.filter { it != uid }.forEach { pUid ->
+                val share = bill.shares[pUid] ?: 0L
+                if (share > 0L) {
+                    repo.createSplitBillPiutangIfAbsent(
+                        billId = bill.billId,
+                        participantUid = pUid,
+                        personName = bill.participantNames[pUid] ?: "Teman",
+                        amount = share,
+                        note = "Split Bill: ${bill.title}"
+                    )
+                }
+            }
+            onSuccess()
+            _toastMessage.emit("Split Bill dibuat & Piutang lokal dicatat otomatis!")
+        }.onFailure { err ->
+            val msg = err.message?.takeIf { it.isNotBlank() && err !is FirebaseFirestoreException }
+                ?: friendlyFirestoreMessage(err)
+            _toastMessage.emit(msg)
+        }
+    }
+
+    fun markSplitBillWaitingPaid(bill: RemoteSplitBill) = viewModelScope.launch {
+        chatSplitRepo.markSplitBillWaitingConfirmation(bill)
+            .onSuccess {
+                _toastMessage.emit("Status diperbarui: Menunggu Konfirmasi pembuat tagihan.")
+            }
+            .onFailure { err ->
+                _toastMessage.emit(friendlyFirestoreMessage(err))
+            }
+    }
+
+    fun confirmSplitBillPaid(
+        bill: RemoteSplitBill,
+        participantUid: String,
+        receiveAccountId: Long?
+    ) = viewModelScope.launch {
+        chatSplitRepo.confirmSplitBillParticipantPaid(bill, participantUid)
+            .onSuccess { allPaid ->
+                val friendName = bill.participantNames[participantUid] ?: "Teman"
+                val shareAmount = bill.shares[participantUid] ?: 0L
+                repo.markSplitBillPiutangPaid(
+                    billId = bill.billId,
+                    participantUid = participantUid,
+                    personName = friendName,
+                    fallbackAmount = shareAmount,
+                    receiveAccountId = receiveAccountId,
+                    note = "Lunas Split Bill: ${bill.title}"
+                )
+                WidgetUpdater.refreshAll(container.appContext)
+                _toastMessage.emit(
+                    if (allPaid) "Pembayaran dikonfirmasi! Split Bill Lunas semua & saldo bertambah."
+                    else "Pembayaran $friendName dikonfirmasi Lunas & Piutang lokal diperbarui."
+                )
+            }
+            .onFailure { err ->
+                _toastMessage.emit(friendlyFirestoreMessage(err))
+            }
     }
 
     companion object {

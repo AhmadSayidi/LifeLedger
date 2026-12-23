@@ -522,6 +522,54 @@ class LifeLedgerRepository(private val db: AppDatabase) {
         }
     }
 
+    suspend fun createSplitBillPiutangIfAbsent(
+        billId: String,
+        participantUid: String,
+        personName: String,
+        amount: Long,
+        note: String
+    ): Long = db.withTransaction {
+        if (billId.isBlank() || participantUid.isBlank() || amount <= 0L) return@withTransaction 0L
+        val existing = db.debtDao().getBySplitBillAndParticipant(billId, participantUid)
+        if (existing != null) return@withTransaction existing.id
+        db.debtDao().insert(
+            DebtEntity(
+                direction = DebtDirection.PIUTANG,
+                personName = personName.trim().ifBlank { "Teman" },
+                principalAmount = amount,
+                paidAmount = 0L,
+                status = DebtStatus.BELUM_LUNAS,
+                note = note.trim(),
+                linkedSplitBillId = billId,
+                linkedSplitParticipantUid = participantUid
+            )
+        )
+    }
+
+    suspend fun markSplitBillPiutangPaid(
+        billId: String,
+        participantUid: String,
+        personName: String,
+        fallbackAmount: Long,
+        receiveAccountId: Long?,
+        note: String
+    ): Boolean {
+        val debt = db.debtDao().getBySplitBillAndParticipant(billId, participantUid) ?: run {
+            val newId = createSplitBillPiutangIfAbsent(billId, participantUid, personName, fallbackAmount, note)
+            if (newId <= 0L) return false
+            db.debtDao().getById(newId) ?: return false
+        }
+        val remaining = (debt.principalAmount - debt.paidAmount).coerceAtLeast(0L)
+        if (remaining <= 0L || debt.status == DebtStatus.LUNAS) return false
+        recordDebtPayment(
+            debt = debt,
+            paymentAmount = remaining,
+            accountId = receiveAccountId,
+            note = note
+        )
+        return true
+    }
+
     suspend fun addDebtPrincipal(
         debt: DebtEntity,
         extraAmount: Long,

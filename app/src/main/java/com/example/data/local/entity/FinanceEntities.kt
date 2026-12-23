@@ -164,7 +164,9 @@ data class DebtEntity(
     val phoneNumber: String = "", // Used for PIUTANG (sanitized Indonesian format)
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val linkedPulsaId: Long? = null
+    val linkedPulsaId: Long? = null,
+    val linkedSplitBillId: String? = null,
+    val linkedSplitParticipantUid: String? = null
 )
 
 @Entity(

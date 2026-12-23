@@ -160,6 +160,9 @@ interface DebtDao {
     @Query("SELECT * FROM debts WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): DebtEntity?
 
+    @Query("SELECT * FROM debts WHERE linkedSplitBillId = :billId AND linkedSplitParticipantUid = :participantUid LIMIT 1")
+    suspend fun getBySplitBillAndParticipant(billId: String, participantUid: String): DebtEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(debt: DebtEntity): Long
 

@@ -1,0 +1,119 @@
+package com.example.data.social
+
+import android.content.Context
+import android.content.Intent
+import androidx.annotation.Keep
+import com.example.core.util.formatRupiah
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+object SocialConstants {
+    const val MSG_TEXT = "TEXT"
+    const val MSG_MOOD = "MOOD"
+    const val MSG_SPLIT_BILL = "SPLIT_BILL"
+
+    const val SPLIT_EVEN = "EVEN"
+    const val SPLIT_CUSTOM = "CUSTOM"
+
+    const val STATUS_UNPAID = "UNPAID"
+    const val STATUS_WAITING = "WAITING_CONFIRMATION"
+    const val STATUS_PAID = "PAID"
+
+    const val BILL_OPEN = "OPEN"
+    const val BILL_SETTLED = "SETTLED"
+
+    fun buildChatId(uidA: String, uidB: String): String =
+        listOf(uidA.trim(), uidB.trim()).sorted().joinToString("_")
+
+    fun statusLabel(status: String): String = when (status) {
+        STATUS_PAID -> "Lunas"
+        STATUS_WAITING -> "Menunggu Konfirmasi"
+        else -> "Belum Bayar"
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class RemoteChatMessage(
+    val messageId: String = "",
+    val senderUid: String = "",
+    val senderName: String = "",
+    val participantUids: List<String> = emptyList(),
+    val messageType: String = SocialConstants.MSG_TEXT,
+    val text: String = "",
+    val moodLevel: Long? = null,
+    val moodLabel: String? = null,
+    val splitBillId: String? = null,
+    val splitBillTitle: String? = null,
+    val splitBillTotal: Long? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RemoteSplitBill(
+    val billId: String = "",
+    val creatorUid: String = "",
+    val creatorName: String = "",
+    val title: String = "",
+    val subtotalAmount: Long = 0L,
+    val taxOrFeeAmount: Long = 0L,
+    val totalAmount: Long = 0L,
+    val splitMethod: String = SocialConstants.SPLIT_EVEN,
+    val participantUids: List<String> = emptyList(),
+    val shares: Map<String, Long> = emptyMap(),
+    val participantNames: Map<String, String> = emptyMap(),
+    val participantStatuses: Map<String, String> = emptyMap(),
+    val overallStatus: String = SocialConstants.BILL_OPEN,
+    val chatId: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+fun formatSplitBillForWhatsApp(bill: RemoteSplitBill): String {
+    val sb = StringBuilder()
+    sb.appendLine("*Split Bill: ${bill.title}*")
+    sb.appendLine("Ditalangi oleh: ${bill.creatorName}")
+    sb.appendLine("Subtotal: ${formatRupiah(bill.subtotalAmount)}")
+    if (bill.taxOrFeeAmount > 0L) {
+        sb.appendLine("Pajak/Ongkir: ${formatRupiah(bill.taxOrFeeAmount)}")
+    }
+    sb.appendLine("Total: ${formatRupiah(bill.totalAmount)}")
+    sb.appendLine()
+    sb.appendLine("Rincian Patungan:")
+    bill.participantUids.forEach { uid ->
+        val name = bill.participantNames[uid] ?: "Teman"
+        val share = bill.shares[uid] ?: 0L
+        val status = SocialConstants.statusLabel(bill.participantStatuses[uid] ?: SocialConstants.STATUS_UNPAID)
+        sb.appendLine("• $name: ${formatRupiah(share)} ($status)")
+    }
+    sb.appendLine()
+    sb.append("Status: ${if (bill.overallStatus == SocialConstants.BILL_SETTLED) "Lunas Semua" else "Aktif"} • Dicatat di LifeLedger")
+    return sb.toString()
+}
+
+fun shareSplitBillViaWhatsApp(context: Context, bill: RemoteSplitBill, onError: (String) -> Unit) {
+    val message = formatSplitBillForWhatsApp(bill)
+    try {
+        val waIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            `package` = "com.whatsapp"
+            putExtra(Intent.EXTRA_TEXT, message)
+        }
+        context.startActivity(waIntent)
+    } catch (_: Exception) {
+        try {
+            val chooser = Intent.createChooser(
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, message)
+                },
+                "Bagikan Rincian Split Bill"
+            )
+            context.startActivity(chooser)
+        } catch (_: Exception) {
+            onError("Tidak menemukan aplikasi WhatsApp atau aplikasi berbagi teks.")
+        }
+    }
+}

@@ -80,6 +80,8 @@ import com.example.ui.lock.AppLockGateScreen
 import com.example.ui.settings.ManageAccountsScreen
 import com.example.ui.settings.ManageCategoriesScreen
 import com.example.ui.settings.SettingsScreen
+import com.example.ui.social.ChatRoomScreen
+import com.example.ui.social.CreateSplitBillDialog
 import com.example.ui.social.SocialScreen
 import com.example.ui.state.LifeLedgerViewModel
 import com.example.ui.theme.LifeLedgerTheme
@@ -105,7 +107,8 @@ private enum class OverlayRoute {
     GOALS_BUDGETS,
     RECURRING_BILLS,
     GAMIFICATION,
-    SOCIAL
+    SOCIAL,
+    CHAT_ROOM
 }
 
 class MainActivity : ComponentActivity() {
@@ -206,6 +209,10 @@ private fun LifeLedgerRootScaffold(
     val context = LocalContext.current
     val state by vm.uiState.collectAsStateWithLifecycle()
     val socialState by vm.socialState.collectAsStateWithLifecycle()
+    val splitBills by vm.splitBills.collectAsStateWithLifecycle()
+    val activeChatFriend by vm.activeChatFriend.collectAsStateWithLifecycle()
+    val activeChatMessages by vm.activeChatMessages.collectAsStateWithLifecycle()
+    val chatError by vm.chatError.collectAsStateWithLifecycle()
     val pulsaImportReport by vm.pulsaImportReport.collectAsStateWithLifecycle()
     val showPulsaPriceReview by vm.showPulsaPriceReview.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -213,10 +220,12 @@ private fun LifeLedgerRootScaffold(
     var currentTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     var financeSubTab by rememberSaveable { mutableIntStateOf(0) }
     var activitySubTab by rememberSaveable { mutableIntStateOf(0) }
+    var socialInitialTab by rememberSaveable { mutableIntStateOf(0) }
     var overlay by rememberSaveable { mutableStateOf(OverlayRoute.NONE) }
     var showGlobalSearch by remember { mutableStateOf(false) }
     var showDailySummary by remember { mutableStateOf(false) }
     var showVoiceInput by remember { mutableStateOf(false) }
+    var showChatSplitBillDialog by remember { mutableStateOf(false) }
     var transactionPrefill by remember { mutableStateOf<TransactionPrefill?>(null) }
     var unlockedModules by remember { mutableStateOf(setOf<String>()) }
     var quickAddMode by remember { mutableStateOf<QuickAddMode?>(null) }
@@ -351,15 +360,78 @@ private fun LifeLedgerRootScaffold(
                 state = state,
                 socialState = socialState,
                 snackbarHostState = snackbarHostState,
+                initialTab = socialInitialTab,
+                splitBills = splitBills,
                 onAuthSucceeded = { vm.onSocialAuthSucceeded() },
                 onSignedOut = { vm.onSocialSignedOut() },
                 onAddFriendByCode = { code, onDone -> vm.addFriendByCode(code, onDone) },
                 onRemoveFriend = { uid -> vm.removeFriend(uid) },
                 onRefreshSocial = { vm.refreshSocialData() },
                 onUpdateDisplayName = { name -> vm.updateSocialDisplayName(name) },
+                onOpenChatWithFriend = { friend ->
+                    vm.openChatWithFriend(friend)
+                    overlay = OverlayRoute.CHAT_ROOM
+                },
+                onCreateSplitBill = { title, subtotal, tax, method, participants, onDone ->
+                    vm.createSplitBill(title, subtotal, tax, method, participants, originFriendUid = null, onSuccess = onDone)
+                },
+                onMarkSplitBillWaitingPaid = { bill -> vm.markSplitBillWaitingPaid(bill) },
+                onConfirmSplitBillPaid = { bill, pUid, accId -> vm.confirmSplitBillPaid(bill, pUid, accId) },
                 onShowToast = { msg -> vm.showInfoToast(msg) },
-                onBack = { overlay = OverlayRoute.NONE }
+                onBack = {
+                    socialInitialTab = 0
+                    overlay = OverlayRoute.NONE
+                }
             )
+            return
+        }
+        OverlayRoute.CHAT_ROOM -> {
+            val friend = activeChatFriend
+            if (friend == null) {
+                overlay = OverlayRoute.SOCIAL
+                return
+            }
+            ChatRoomScreen(
+                state = state,
+                currentUid = socialState.uid,
+                friend = friend,
+                messages = activeChatMessages,
+                errorMessage = chatError,
+                snackbarHostState = snackbarHostState,
+                onSendText = { msg -> vm.sendChatText(friend.friendUid, msg) },
+                onShareMood = { level, label, note -> vm.shareMoodInChat(friend.friendUid, level, label, note) },
+                onOpenCreateSplitBill = { showChatSplitBillDialog = true },
+                onOpenSplitBillsTab = {
+                    vm.closeChat()
+                    socialInitialTab = 2
+                    overlay = OverlayRoute.SOCIAL
+                },
+                onBack = {
+                    vm.closeChat()
+                    socialInitialTab = 1
+                    overlay = OverlayRoute.SOCIAL
+                }
+            )
+            if (showChatSplitBillDialog && socialState.isSignedIn) {
+                CreateSplitBillDialog(
+                    currentUid = socialState.uid,
+                    currentDisplayName = socialState.displayName.ifBlank { "Kamu" },
+                    friends = socialState.friends,
+                    preselectedFriendUid = friend.friendUid,
+                    onSubmit = { title, subtotal, tax, method, participants ->
+                        vm.createSplitBill(
+                            title = title,
+                            subtotalAmount = subtotal,
+                            taxOrFeeAmount = tax,
+                            splitMethod = method,
+                            participantsWithShares = participants,
+                            originFriendUid = friend.friendUid,
+                            onSuccess = { showChatSplitBillDialog = false }
+                        )
+                    },
+                    onDismiss = { showChatSplitBillDialog = false }
+                )
+            }
             return
         }
         OverlayRoute.NONE -> Unit
