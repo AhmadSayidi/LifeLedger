@@ -10,7 +10,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -257,6 +263,10 @@ private fun LifeLedgerRootScaffold(
     val splitBills by vm.splitBills.collectAsStateWithLifecycle()
     val activeChatFriend by vm.activeChatFriend.collectAsStateWithLifecycle()
     val activeChatMessages by vm.activeChatMessages.collectAsStateWithLifecycle()
+    val pendingChatUploads by vm.pendingChatUploads.collectAsStateWithLifecycle()
+    val dailyMoments by vm.dailyMoments.collectAsStateWithLifecycle()
+    val isUploadingMoment by vm.isUploadingMoment.collectAsStateWithLifecycle()
+    val momentUploadProgress by vm.momentUploadProgress.collectAsStateWithLifecycle()
     val friendLastReadAtMillis by vm.friendLastReadAtMillis.collectAsStateWithLifecycle()
     val chatError by vm.chatError.collectAsStateWithLifecycle()
     val pulsaImportReport by vm.pulsaImportReport.collectAsStateWithLifecycle()
@@ -531,6 +541,12 @@ private fun LifeLedgerRootScaffold(
                 snackbarHostState = snackbarHostState,
                 initialTab = socialInitialTab,
                 splitBills = splitBills,
+                dailyMoments = dailyMoments,
+                isUploadingMoment = isUploadingMoment,
+                momentUploadProgress = momentUploadProgress,
+                onPostDailyMoment = { uri, caption, onDone -> vm.postDailyMoment(uri, caption, onDone) },
+                onToggleMomentReaction = { moment, emoji -> vm.toggleMomentReaction(moment, emoji) },
+                onDeleteDailyMoment = { moment -> vm.deleteDailyMoment(moment) },
                 onAuthSucceeded = { vm.onSocialAuthSucceeded() },
                 onSignedOut = { vm.onSocialSignedOut() },
                 onAddFriendByCode = { code, onDone -> vm.addFriendByCode(code, onDone) },
@@ -571,10 +587,14 @@ private fun LifeLedgerRootScaffold(
                 currentUid = socialState.uid,
                 friend = friend,
                 messages = activeChatMessages,
+                pendingUploads = pendingChatUploads,
                 errorMessage = chatError,
                 friendLastReadAtMillis = friendLastReadAtMillis,
                 snackbarHostState = snackbarHostState,
                 onSendText = { msg -> vm.sendChatText(friend.friendUid, msg) },
+                onSendImage = { uri, caption -> vm.sendChatImage(friend.friendUid, uri, caption) },
+                onSendVoiceNote = { file, dur -> vm.sendChatVoiceNote(friend.friendUid, file, dur) },
+                onToggleReaction = { msg, emoji -> vm.toggleChatMessageReaction(friend.friendUid, msg, emoji) },
                 onShareMood = { level, label, note -> vm.shareMoodInChat(friend.friendUid, level, label, note) },
                 onOpenCreateSplitBill = { showChatSplitBillDialog = true },
                 onOpenSplitBillsTab = {
@@ -582,6 +602,7 @@ private fun LifeLedgerRootScaffold(
                     socialInitialTab = 2
                     overlay = OverlayRoute.SOCIAL
                 },
+                onShowToast = { msg -> vm.showInfoToast(msg) },
                 onBack = {
                     vm.closeChat()
                     socialInitialTab = 1
@@ -721,7 +742,20 @@ private fun LifeLedgerRootScaffold(
                     }
                 }
 
-                Crossfade(targetState = currentTab, label = "main_tab") { tab ->
+                AnimatedContent(
+                    targetState = currentTab,
+                    transitionSpec = {
+                        val forward = targetState.ordinal >= initialState.ordinal
+                        val enter = fadeIn(tween(220)) + slideInHorizontally(tween(220)) { width ->
+                            if (forward) width / 16 else -width / 16
+                        }
+                        val exit = fadeOut(tween(180)) + slideOutHorizontally(tween(180)) { width ->
+                            if (forward) -width / 16 else width / 16
+                        }
+                        enter togetherWith exit
+                    },
+                    label = "main_tab"
+                ) { tab ->
                     when (tab) {
                         MainTab.HOME -> HomeScreen(
                             state = state,
@@ -909,6 +943,12 @@ private fun LifeLedgerRootScaffold(
                                 snackbarHostState = snackbarHostState,
                                 initialTab = socialInitialTab,
                                 splitBills = splitBills,
+                                dailyMoments = dailyMoments,
+                                isUploadingMoment = isUploadingMoment,
+                                momentUploadProgress = momentUploadProgress,
+                                onPostDailyMoment = { uri, caption, onDone -> vm.postDailyMoment(uri, caption, onDone) },
+                                onToggleMomentReaction = { moment, emoji -> vm.toggleMomentReaction(moment, emoji) },
+                                onDeleteDailyMoment = { moment -> vm.deleteDailyMoment(moment) },
                                 onAuthSucceeded = { vm.onSocialAuthSucceeded() },
                                 onSignedOut = { vm.onSocialSignedOut() },
                                 onAddFriendByCode = { code, onDone -> vm.addFriendByCode(code, onDone) },

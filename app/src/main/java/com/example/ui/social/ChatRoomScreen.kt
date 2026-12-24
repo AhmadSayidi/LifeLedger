@@ -1,8 +1,20 @@
 package com.example.ui.social
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +22,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +35,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -32,15 +46,21 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AddReaction
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Mood
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,9 +72,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,6 +85,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -70,18 +95,28 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.core.util.formatRupiah
 import com.example.core.util.formatTimeOnly
 import com.example.core.util.moodEmojiAndLabel
+import com.example.data.social.AudioPlaybackState
+import com.example.data.social.MediaUploadItem
 import com.example.data.social.RemoteChatMessage
 import com.example.data.social.RemoteFriendEntry
 import com.example.data.social.SocialConstants
+import com.example.data.social.SocialMediaHelper
+import com.example.data.social.VoiceNotePlayer
+import com.example.data.social.VoiceNoteRecorder
 import com.example.ui.components.FastSwipeableSnackbarHost
 import com.example.ui.state.MainUiState
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 @Composable
 fun ChatRoomScreen(
@@ -89,33 +124,177 @@ fun ChatRoomScreen(
     currentUid: String,
     friend: RemoteFriendEntry,
     messages: List<RemoteChatMessage>,
+    pendingUploads: List<MediaUploadItem> = emptyList(),
     friendLastReadAtMillis: Long? = null,
     errorMessage: String?,
     snackbarHostState: SnackbarHostState,
     onSendText: (String) -> Unit,
+    onSendImage: (Uri, String) -> Unit = { _, _ -> },
+    onSendVoiceNote: (File, Long) -> Unit = { _, _ -> },
+    onToggleReaction: (RemoteChatMessage, String) -> Unit = { _, _ -> },
     onShareMood: (Int, String, String) -> Unit,
     onOpenCreateSplitBill: () -> Unit,
     onOpenSplitBillsTab: () -> Unit,
+    onShowToast: (String) -> Unit = {},
     onBack: () -> Unit
 ) {
-    BackHandler { onBack() }
+    val context = LocalContext.current
+    val chatId = remember(currentUid, friend.friendUid) {
+        SocialConstants.buildChatId(currentUid, friend.friendUid)
+    }
+    val roomUploads = remember(pendingUploads, chatId) {
+        pendingUploads.filter { it.chatId == chatId }.asReversed()
+    }
+    val playbackState by VoiceNotePlayer.state.collectAsStateWithLifecycle()
+    val recorder = remember(context) { VoiceNoteRecorder(context) }
+
     var textDraft by remember { mutableStateOf("") }
     var showMoodDialog by remember { mutableStateOf(false) }
+    var showAttachMenu by remember { mutableStateOf(false) }
+    var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var photoCaptionDraft by remember { mutableStateOf("") }
+    var cameraTempUri by remember { mutableStateOf<Uri?>(null) }
+    var previewImage by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var reactionTargetMessageId by remember { mutableStateOf<String?>(null) }
+
+    var isRecording by remember { mutableStateOf(false) }
+    var recordElapsedMs by remember { mutableLongStateOf(0L) }
+    val recordAmplitudes = remember { mutableStateListOf<Float>() }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            recorder.stopAndDiscard()
+            VoiceNotePlayer.stop()
+        }
+    }
+
+    BackHandler {
+        if (isRecording) {
+            recorder.stopAndDiscard()
+            isRecording = false
+            recordElapsedMs = 0L
+            recordAmplitudes.clear()
+        } else {
+            onBack()
+        }
+    }
+
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val imeBottomPx = WindowInsets.ime.getBottom(density)
     val reversedMessages = remember(messages) { messages.asReversed() }
 
-    // WhatsApp-style reverseLayout: index 0 is the newest message anchored right above the input bar
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
+    LaunchedEffect(messages.size, roomUploads.size) {
+        if (messages.isNotEmpty() || roomUploads.isNotEmpty()) {
             listState.animateScrollToItem(0)
         }
     }
 
     LaunchedEffect(imeBottomPx) {
-        if (imeBottomPx > 0 && messages.isNotEmpty()) {
+        if (imeBottomPx > 0 && (messages.isNotEmpty() || roomUploads.isNotEmpty())) {
             listState.animateScrollToItem(0)
+        }
+    }
+
+    LaunchedEffect(isRecording) {
+        if (isRecording) {
+            while (isRecording) {
+                recordElapsedMs = recorder.elapsedMillis()
+                recordAmplitudes.add(recorder.sampleNormalizedAmplitude())
+                if (recordAmplitudes.size > 24) recordAmplitudes.removeAt(0)
+                if (recordElapsedMs >= SocialMediaHelper.MAX_VOICE_DURATION_MS - 400L) {
+                    val result = recorder.stopAndReturn()
+                    isRecording = false
+                    recordElapsedMs = 0L
+                    recordAmplitudes.clear()
+                    if (result != null) onSendVoiceNote(result.first, result.second)
+                    break
+                }
+                delay(140L)
+            }
+        }
+    }
+
+    val galleryPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            photoCaptionDraft = ""
+            pendingPhotoUri = uri
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = cameraTempUri
+        if (success && uri != null) {
+            photoCaptionDraft = ""
+            pendingPhotoUri = uri
+        }
+    }
+
+    val cameraPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val (_, uri) = SocialMediaHelper.createTempCameraCaptureUri(context)
+            cameraTempUri = uri
+            cameraLauncher.launch(uri)
+        } else {
+            onShowToast("Izin kamera diperlukan untuk mengambil foto.")
+        }
+    }
+
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            VoiceNotePlayer.stop()
+            val file = recorder.startRecording()
+            if (file != null) {
+                recordElapsedMs = 0L
+                recordAmplitudes.clear()
+                isRecording = true
+            } else {
+                onShowToast("Gagal memulai perekaman audio.")
+            }
+        } else {
+            onShowToast("Izin mikrofon diperlukan untuk merekam Voice Note.")
+        }
+    }
+
+    fun startCameraCapture() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            val (_, uri) = SocialMediaHelper.createTempCameraCaptureUri(context)
+            cameraTempUri = uri
+            cameraLauncher.launch(uri)
+        } else {
+            cameraPermLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    fun startVoiceNote() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            VoiceNotePlayer.stop()
+            val file = recorder.startRecording()
+            if (file != null) {
+                recordElapsedMs = 0L
+                recordAmplitudes.clear()
+                isRecording = true
+            } else {
+                onShowToast("Gagal memulai perekaman audio.")
+            }
+        } else {
+            audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -133,10 +312,11 @@ fun ChatRoomScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Surface(
-                tonalElevation = 3.dp,
+                tonalElevation = 2.dp,
                 shadowElevation = 2.dp,
                 color = MaterialTheme.colorScheme.surfaceContainerLowest
             ) {
+                // Clean header strictly without call/video call shortcuts
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -210,157 +390,222 @@ fun ChatRoomScreen(
                         .imePadding()
                         .padding(top = 6.dp, bottom = 10.dp)
                 ) {
-                    // Quick soft-purple action pills
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            onClick = { showMoodDialog = true },
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                            modifier = Modifier.testTag("chat_share_mood_btn")
+                    if (!isRecording) {
+                        // Quick soft-purple action pills
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            Surface(
+                                onClick = { showMoodDialog = true },
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                modifier = Modifier.testTag("chat_share_mood_btn")
                             ) {
-                                Icon(
-                                    Icons.Outlined.Mood,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    "Bagikan Mood",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Mood,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        "Bagikan Mood",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
                             }
-                        }
-                        Surface(
-                            onClick = onOpenCreateSplitBill,
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
-                            modifier = Modifier.testTag("chat_quick_split_btn")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            Surface(
+                                onClick = onOpenCreateSplitBill,
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
+                                modifier = Modifier.testTag("chat_quick_split_btn")
                             ) {
-                                Icon(
-                                    Icons.Outlined.ReceiptLong,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    "Split Bill",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.ReceiptLong,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        "Split Bill",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // Aesthetic rounded pill composer row
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(28.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
-                            ),
-                            modifier = Modifier.weight(1f)
-                        ) {
+                    AnimatedContent(
+                        targetState = isRecording,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "chat_composer_mode"
+                    ) { recording ->
+                        if (recording) {
+                            VoiceRecordingBar(
+                                elapsedMs = recordElapsedMs,
+                                amplitudes = recordAmplitudes,
+                                onCancel = {
+                                    recorder.stopAndDiscard()
+                                    isRecording = false
+                                    recordElapsedMs = 0L
+                                    recordAmplitudes.clear()
+                                },
+                                onSend = {
+                                    val result = recorder.stopAndReturn()
+                                    isRecording = false
+                                    recordElapsedMs = 0L
+                                    recordAmplitudes.clear()
+                                    if (result != null) {
+                                        onSendVoiceNote(result.first, result.second)
+                                    } else {
+                                        onShowToast("Rekaman terlalu singkat. Tahan bicara minimal 1 detik.")
+                                    }
+                                }
+                            )
+                        } else {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 2.dp, end = 14.dp, top = 2.dp, bottom = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                IconButton(
-                                    onClick = onOpenCreateSplitBill,
-                                    modifier = Modifier.testTag("chat_plus_button")
+                                Surface(
+                                    shape = RoundedCornerShape(28.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                                    ),
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(
-                                        Icons.Outlined.Add,
-                                        contentDescription = "Buat Split Bill",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(vertical = 10.dp),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    if (textDraft.isEmpty()) {
-                                        Text(
-                                            text = "Tulis pesan...",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = textDraft,
-                                        onValueChange = { textDraft = it.take(500) },
-                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        ),
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        maxLines = 4,
-                                        keyboardOptions = KeyboardOptions(
-                                            capitalization = KeyboardCapitalization.Sentences,
-                                            imeAction = ImeAction.Send
-                                        ),
-                                        keyboardActions = KeyboardActions(
-                                            onSend = { submitText() }
-                                        ),
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .testTag("chat_message_input")
-                                    )
+                                            .padding(start = 2.dp, end = 14.dp, top = 2.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box {
+                                            IconButton(
+                                                onClick = { showAttachMenu = true },
+                                                modifier = Modifier.testTag("chat_attach_button")
+                                            ) {
+                                                Icon(
+                                                    Icons.Outlined.AttachFile,
+                                                    contentDescription = "Lampiran foto atau voice note",
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = showAttachMenu,
+                                                onDismissRequest = { showAttachMenu = false }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Kamera") },
+                                                    leadingIcon = { Icon(Icons.Outlined.CameraAlt, contentDescription = null) },
+                                                    onClick = {
+                                                        showAttachMenu = false
+                                                        startCameraCapture()
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Galeri (Foto)") },
+                                                    leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
+                                                    onClick = {
+                                                        showAttachMenu = false
+                                                        galleryPicker.launch(
+                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                        )
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Voice Note") },
+                                                    leadingIcon = { Icon(Icons.Outlined.Mic, contentDescription = null) },
+                                                    onClick = {
+                                                        showAttachMenu = false
+                                                        startVoiceNote()
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Split Bill") },
+                                                    leadingIcon = { Icon(Icons.Outlined.ReceiptLong, contentDescription = null) },
+                                                    onClick = {
+                                                        showAttachMenu = false
+                                                        onOpenCreateSplitBill()
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(vertical = 10.dp),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            if (textDraft.isEmpty()) {
+                                                Text(
+                                                    text = "Tulis pesan...",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                                )
+                                            }
+                                            BasicTextField(
+                                                value = textDraft,
+                                                onValueChange = { textDraft = it.take(500) },
+                                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                ),
+                                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                                maxLines = 4,
+                                                keyboardOptions = KeyboardOptions(
+                                                    capitalization = KeyboardCapitalization.Sentences,
+                                                    imeAction = ImeAction.Send
+                                                ),
+                                                keyboardActions = KeyboardActions(
+                                                    onSend = { submitText() }
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("chat_message_input")
+                                            )
+                                        }
+                                    }
                                 }
-                            }
-                        }
 
-                        val canSend = textDraft.trim().isNotEmpty()
-                        Surface(
-                            onClick = { submitText() },
-                            enabled = canSend,
-                            shape = CircleShape,
-                            color = if (canSend) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHighest
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("chat_send_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.Send,
-                                    contentDescription = "Kirim pesan",
-                                    tint = if (canSend) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.outline
+                                val hasText = textDraft.trim().isNotEmpty()
+                                Surface(
+                                    onClick = {
+                                        if (hasText) submitText() else startVoiceNote()
                                     },
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag(if (hasText) "chat_send_button" else "chat_mic_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (hasText) Icons.AutoMirrored.Outlined.Send else Icons.Outlined.Mic,
+                                            contentDescription = if (hasText) "Kirim pesan" else "Rekam voice note",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -405,7 +650,7 @@ fun ChatRoomScreen(
                     }
                 }
 
-                if (reversedMessages.isEmpty()) {
+                if (reversedMessages.isEmpty() && roomUploads.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -413,12 +658,13 @@ fun ChatRoomScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
+                            shadowElevation = 2.dp
                         ) {
                             Column(
-                                modifier = Modifier.padding(20.dp),
+                                modifier = Modifier.padding(22.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -429,7 +675,7 @@ fun ChatRoomScreen(
                                     textAlign = TextAlign.Center
                                 )
                                 Text(
-                                    text = "Sapa temanmu, bagikan mood hari ini, atau langsung buat Split Bill bersama!",
+                                    text = "Kirim pesan, foto, voice note, mood hari ini, atau langsung buat Split Bill bersama!",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
@@ -445,8 +691,14 @@ fun ChatRoomScreen(
                             .fillMaxSize()
                             .weight(1f),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Top)
+                        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Top)
                     ) {
+                        items(
+                            items = roomUploads,
+                            key = { "upload_${it.localId}" }
+                        ) { upload ->
+                            UploadingMediaBubble(item = upload)
+                        }
                         itemsIndexed(
                             items = reversedMessages,
                             key = { _, msg -> msg.messageId }
@@ -486,8 +738,27 @@ fun ChatRoomScreen(
                                 }
                                 ChatBubbleItem(
                                     message = msg,
+                                    currentUid = currentUid,
                                     isMine = msg.senderUid == currentUid,
                                     isReadByFriend = isRead,
+                                    playbackState = playbackState,
+                                    showReactionPicker = reactionTargetMessageId == msg.messageId,
+                                    onRequestReactionPicker = {
+                                        reactionTargetMessageId = if (reactionTargetMessageId == msg.messageId) null else msg.messageId
+                                    },
+                                    onToggleReaction = { emoji ->
+                                        onToggleReaction(msg, emoji)
+                                        reactionTargetMessageId = null
+                                    },
+                                    onOpenFullscreenImage = { url, caption -> previewImage = url to caption },
+                                    onTogglePlayVoice = {
+                                        VoiceNotePlayer.togglePlay(
+                                            context = context,
+                                            key = msg.messageId,
+                                            sourceUrl = msg.mediaUrl.orEmpty(),
+                                            fallbackDurationMs = msg.mediaDurationMs ?: 0L
+                                        )
+                                    },
                                     onOpenSplitBills = onOpenSplitBillsTab
                                 )
                             }
@@ -496,6 +767,56 @@ fun ChatRoomScreen(
                 }
             }
         }
+    }
+
+    pendingPhotoUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingPhotoUri = null },
+            title = { Text("Kirim Foto") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AsyncImage(
+                        model = uri,
+                        contentDescription = "Pratinjau foto",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(4f / 3f)
+                            .clip(RoundedCornerShape(18.dp))
+                    )
+                    OutlinedTextField(
+                        value = photoCaptionDraft,
+                        onValueChange = { photoCaptionDraft = it.take(200) },
+                        label = { Text("Caption (opsional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val chosen = uri
+                        val cap = photoCaptionDraft.trim()
+                        pendingPhotoUri = null
+                        onSendImage(chosen, cap)
+                    },
+                    modifier = Modifier.testTag("chat_photo_send_confirm_btn")
+                ) { Text("Kirim") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPhotoUri = null }) { Text("Batal") }
+            }
+        )
+    }
+
+    previewImage?.let { (url, caption) ->
+        FullscreenPhotoDialog(
+            imageUrl = url,
+            title = friend.displayName.ifBlank { "Foto Chat" },
+            caption = caption,
+            onDismiss = { previewImage = null }
+        )
     }
 
     if (showMoodDialog) {
@@ -564,165 +885,306 @@ fun ChatRoomScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatBubbleItem(
     message: RemoteChatMessage,
+    currentUid: String,
     isMine: Boolean,
     isReadByFriend: Boolean,
+    playbackState: AudioPlaybackState,
+    showReactionPicker: Boolean,
+    onRequestReactionPicker: () -> Unit,
+    onToggleReaction: (String) -> Unit,
+    onOpenFullscreenImage: (String, String) -> Unit,
+    onTogglePlayVoice: () -> Unit,
     onOpenSplitBills: () -> Unit
 ) {
     val alignment = if (isMine) Alignment.End else Alignment.Start
     val syncedTime = message.createdAt?.toDate()?.time
     val timeText = syncedTime?.let { formatTimeOnly(it) } ?: "Mengirim..."
+    val bubbleShape = RoundedCornerShape(
+        topStart = 20.dp,
+        topEnd = 20.dp,
+        bottomStart = if (isMine) 20.dp else 6.dp,
+        bottomEnd = if (isMine) 6.dp else 20.dp
+    )
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = alignment
+        horizontalAlignment = alignment,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        when (message.messageType) {
-            SocialConstants.MSG_MOOD -> {
-                val lvl = message.moodLevel?.toInt() ?: 4
-                val (emoji, fallbackLabel) = moodEmojiAndLabel(lvl)
-                Surface(
-                    shape = RoundedCornerShape(
-                        topStart = 18.dp,
-                        topEnd = 18.dp,
-                        bottomStart = if (isMine) 18.dp else 5.dp,
-                        bottomEnd = if (isMine) 5.dp else 18.dp
-                    ),
-                    color = if (isMine) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.secondaryContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
-                    modifier = Modifier.widthIn(max = 285.dp)
+        QuickReactionBar(
+            visible = showReactionPicker,
+            selectedEmoji = message.reactions[currentUid],
+            onSelectEmoji = onToggleReaction
+        )
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
+        ) {
+            if (isMine) {
+                IconButton(
+                    onClick = onRequestReactionPicker,
+                    modifier = Modifier.testTag("chat_react_btn_${message.messageId}")
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = "Mood Hari Ini • ${message.senderName}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(emoji, style = MaterialTheme.typography.headlineMedium)
-                            Column {
-                                Text(
-                                    text = message.moodLabel?.ifBlank { fallbackLabel } ?: fallbackLabel,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    Icon(
+                        imageVector = Icons.Outlined.AddReaction,
+                        contentDescription = "Beri reaksi",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(bubbleShape)
+                    .combinedClickable(
+                        onClick = {
+                            if (message.messageType == SocialConstants.MSG_IMAGE && !message.mediaUrl.isNullOrBlank()) {
+                                onOpenFullscreenImage(message.mediaUrl, message.text)
+                            }
+                        },
+                        onLongClick = onRequestReactionPicker
+                    )
+            ) {
+                when (message.messageType) {
+                    SocialConstants.MSG_IMAGE -> {
+                        Surface(
+                            shape = bubbleShape,
+                            color = if (isMine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shadowElevation = 2.dp,
+                            modifier = Modifier.widthIn(max = 268.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val chatImageModel = remember(message.mediaUrl) {
+                                    SocialMediaHelper.toCoilImageModel(message.mediaUrl)
+                                }
+                                AsyncImage(
+                                    model = chatImageModel,
+                                    contentDescription = message.text.ifBlank { "Foto dari ${message.senderName}" },
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(210.dp)
+                                        .clip(RoundedCornerShape(15.dp))
                                 )
                                 if (message.text.isNotBlank()) {
-                                    Text(message.text, style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        text = message.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 6.dp)
+                                    )
                                 }
+                                MessageStatusFooter(
+                                    timeText = timeText,
+                                    isMine = isMine,
+                                    isSynced = syncedTime != null,
+                                    isRead = isReadByFriend,
+                                    tint = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    readTint = if (isMine) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .align(Alignment.End)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
                             }
                         }
-                        MessageStatusFooter(
-                            timeText = timeText,
-                            isMine = isMine,
-                            isSynced = syncedTime != null,
-                            isRead = isReadByFriend,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            readTint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.align(Alignment.End)
-                        )
                     }
-                }
-            }
-            SocialConstants.MSG_SPLIT_BILL -> {
-                Surface(
-                    shape = RoundedCornerShape(
-                        topStart = 18.dp,
-                        topEnd = 18.dp,
-                        bottomStart = if (isMine) 18.dp else 5.dp,
-                        bottomEnd = if (isMine) 5.dp else 18.dp
-                    ),
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.9f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
-                    modifier = Modifier.widthIn(max = 295.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(
-                                Icons.Outlined.ReceiptLong,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Split Bill • ${message.senderName}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                        }
-                        Text(
-                            text = message.splitBillTitle ?: message.text,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                        message.splitBillTotal?.let { total ->
-                            Text(
-                                text = "Total patungan: ${formatRupiah(total)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.9f)
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = onOpenSplitBills,
-                            modifier = Modifier.fillMaxWidth()
+                    SocialConstants.MSG_VOICE -> {
+                        Surface(
+                            shape = bubbleShape,
+                            color = if (isMine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shadowElevation = 1.dp,
+                            modifier = Modifier.widthIn(max = 285.dp)
                         ) {
-                            Text("Lihat & Tandai Split Bill")
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                VoiceNoteBubbleContent(
+                                    messageKey = message.messageId,
+                                    audioUrl = message.mediaUrl.orEmpty(),
+                                    durationMs = message.mediaDurationMs ?: 0L,
+                                    isMine = isMine,
+                                    playbackState = playbackState,
+                                    onTogglePlay = onTogglePlayVoice
+                                )
+                                MessageStatusFooter(
+                                    timeText = timeText,
+                                    isMine = isMine,
+                                    isSynced = syncedTime != null,
+                                    isRead = isReadByFriend,
+                                    tint = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    readTint = if (isMine) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.align(Alignment.End)
+                                )
+                            }
                         }
-                        MessageStatusFooter(
-                            timeText = timeText,
-                            isMine = isMine,
-                            isSynced = syncedTime != null,
-                            isRead = isReadByFriend,
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.72f),
-                            readTint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.align(Alignment.End)
-                        )
+                    }
+                    SocialConstants.MSG_MOOD -> {
+                        val lvl = message.moodLevel?.toInt() ?: 4
+                        val (emoji, fallbackLabel) = moodEmojiAndLabel(lvl)
+                        Surface(
+                            shape = bubbleShape,
+                            color = if (isMine) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.secondaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+                            modifier = Modifier.widthIn(max = 285.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Mood Hari Ini • ${message.senderName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(emoji, style = MaterialTheme.typography.headlineMedium)
+                                    Column {
+                                        Text(
+                                            text = message.moodLabel?.ifBlank { fallbackLabel } ?: fallbackLabel,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                        if (message.text.isNotBlank()) {
+                                            Text(message.text, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                                MessageStatusFooter(
+                                    timeText = timeText,
+                                    isMine = isMine,
+                                    isSynced = syncedTime != null,
+                                    isRead = isReadByFriend,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    readTint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.align(Alignment.End)
+                                )
+                            }
+                        }
+                    }
+                    SocialConstants.MSG_SPLIT_BILL -> {
+                        Surface(
+                            shape = bubbleShape,
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.9f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                            modifier = Modifier.widthIn(max = 285.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(
+                                        Icons.Outlined.ReceiptLong,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Split Bill • ${message.senderName}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                }
+                                Text(
+                                    text = message.splitBillTitle ?: message.text,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                                message.splitBillTotal?.let { total ->
+                                    Text(
+                                        text = "Total patungan: ${formatRupiah(total)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.9f)
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenSplitBills,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Lihat & Tandai Split Bill")
+                                }
+                                MessageStatusFooter(
+                                    timeText = timeText,
+                                    isMine = isMine,
+                                    isSynced = syncedTime != null,
+                                    isRead = isReadByFriend,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.72f),
+                                    readTint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.align(Alignment.End)
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        Surface(
+                            shape = bubbleShape,
+                            color = if (isMine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            tonalElevation = if (isMine) 1.dp else 0.dp,
+                            border = if (!isMine) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)) else null,
+                            modifier = Modifier.widthIn(max = 285.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = message.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                )
+                                MessageStatusFooter(
+                                    timeText = timeText,
+                                    isMine = isMine,
+                                    isSynced = syncedTime != null,
+                                    isRead = isReadByFriend,
+                                    tint = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    readTint = if (isMine) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.align(Alignment.End)
+                                )
+                            }
+                        }
                     }
                 }
             }
-            else -> {
-                Surface(
-                    shape = RoundedCornerShape(
-                        topStart = 18.dp,
-                        topEnd = 18.dp,
-                        bottomStart = if (isMine) 18.dp else 5.dp,
-                        bottomEnd = if (isMine) 5.dp else 18.dp
-                    ),
-                    color = if (isMine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = if (isMine) 1.dp else 0.dp,
-                    border = if (!isMine) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)) else null,
-                    modifier = Modifier.widthIn(max = 295.dp)
+
+            if (!isMine) {
+                IconButton(
+                    onClick = onRequestReactionPicker,
+                    modifier = Modifier.testTag("chat_react_btn_${message.messageId}")
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Text(
-                            text = message.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                        )
-                        MessageStatusFooter(
-                            timeText = timeText,
-                            isMine = isMine,
-                            isSynced = syncedTime != null,
-                            isRead = isReadByFriend,
-                            tint = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            readTint = if (isMine) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.align(Alignment.End)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Outlined.AddReaction,
+                        contentDescription = "Beri reaksi",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
+        }
+
+        if (message.reactions.isNotEmpty()) {
+            ReactionChipsRow(
+                reactions = message.reactions,
+                currentUid = currentUid,
+                onToggleEmoji = onToggleReaction,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
         }
     }
 }

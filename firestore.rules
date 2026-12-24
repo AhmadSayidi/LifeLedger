@@ -133,7 +133,7 @@ service cloud.firestore {
         data.participantUids[1] is string &&
         data.participantUids[0] != data.participantUids[1] &&
         data.lastMessageText is string && data.lastMessageText.size() <= 300 &&
-        data.lastMessageType is string && data.lastMessageType in ['TEXT', 'MOOD', 'SPLIT_BILL'] &&
+        data.lastMessageType is string && data.lastMessageType in ['TEXT', 'MOOD', 'SPLIT_BILL', 'IMAGE', 'VOICE'] &&
         data.lastSenderUid is string && data.lastSenderUid in data.participantUids &&
         (!('lastReadAt' in data) || data.lastReadAt is map) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -147,13 +147,31 @@ service cloud.firestore {
         data.participantUids.size() == 2 &&
         data.participantUids[0] is string &&
         data.participantUids[1] is string &&
-        data.messageType is string && data.messageType in ['TEXT', 'MOOD', 'SPLIT_BILL'] &&
+        data.messageType is string && data.messageType in ['TEXT', 'MOOD', 'SPLIT_BILL', 'IMAGE', 'VOICE'] &&
         data.text is string && data.text.size() <= 500 &&
         (!('moodLevel' in data) || data.moodLevel == null || (data.moodLevel is int && data.moodLevel >= 1 && data.moodLevel <= 5)) &&
         (!('moodLabel' in data) || data.moodLabel == null || (data.moodLabel is string && data.moodLabel.size() <= 40)) &&
         (!('splitBillId' in data) || data.splitBillId == null || (data.splitBillId is string && data.splitBillId.size() <= 128)) &&
         (!('splitBillTitle' in data) || data.splitBillTitle == null || (data.splitBillTitle is string && data.splitBillTitle.size() <= 100)) &&
         (!('splitBillTotal' in data) || data.splitBillTotal == null || (data.splitBillTotal is int && data.splitBillTotal >= 0 && data.splitBillTotal <= 1100000000)) &&
+        (!('mediaUrl' in data) || data.mediaUrl == null || (data.mediaUrl is string && data.mediaUrl.size() <= 900000)) &&
+        (!('mediaPath' in data) || data.mediaPath == null || (data.mediaPath is string && data.mediaPath.size() <= 300)) &&
+        (!('mediaDurationMs' in data) || data.mediaDurationMs == null || (data.mediaDurationMs is int && data.mediaDurationMs >= 0 && data.mediaDurationMs <= 60000)) &&
+        (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 20)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidDailyMoment(data) {
+      return data.authorUid is string && isValidId(data.authorUid) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
+        data.authorFriendCode is string && data.authorFriendCode.size() <= 20 &&
+        data.imageUrl is string && data.imageUrl.size() >= 8 && data.imageUrl.size() <= 900000 &&
+        (!('mediaPath' in data) || data.mediaPath == null || (data.mediaPath is string && data.mediaPath.size() <= 300)) &&
+        data.caption is string && data.caption.size() <= 200 &&
+        data.dayKey is string && data.dayKey.size() == 10 &&
+        data.visibleToUids is list && data.visibleToUids.size() >= 1 && data.visibleToUids.size() <= 50 &&
+        data.authorUid in data.visibleToUids &&
+        (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 50)) &&
         data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
@@ -409,7 +427,8 @@ service cloud.firestore {
           incoming().keys().hasAll(['senderUid', 'senderName', 'participantUids', 'messageType', 'text', 'createdAt']) &&
           incoming().keys().hasOnly([
             'senderUid', 'senderName', 'participantUids', 'messageType', 'text',
-            'moodLevel', 'moodLabel', 'splitBillId', 'splitBillTitle', 'splitBillTotal', 'createdAt'
+            'moodLevel', 'moodLabel', 'splitBillId', 'splitBillTitle', 'splitBillTotal',
+            'mediaUrl', 'mediaPath', 'mediaDurationMs', 'reactions', 'createdAt'
           ]) &&
           isValidChatMessage(incoming()) &&
           incoming().senderUid == request.auth.uid &&
@@ -418,7 +437,14 @@ service cloud.firestore {
           incoming().participantUids == get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids &&
           hasAcceptedRequest(incoming().participantUids[0], incoming().participantUids[1]);
 
-        allow update: if false;
+        allow update: if isValidId(chatId) &&
+          isValidId(messageId) &&
+          isSignedIn() &&
+          request.auth.uid in existing().participantUids &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) &&
+          incoming().reactions is map &&
+          incoming().reactions.size() <= 20;
+
         allow delete: if isValidId(chatId) && isValidId(messageId) && isSignedIn() && existing().senderUid == request.auth.uid;
       }
     }
@@ -475,6 +501,36 @@ service cloud.firestore {
     match /app_config/{docId} {
       allow get: if docId == 'latest';
       allow list, write: if false;
+    }
+
+    // 7. Private BeReal-style Daily Moments (visible strictly to author & mutually accepted close friends)
+    match /daily_moments/{momentId} {
+      allow get: if isValidId(momentId) && isSignedIn() && request.auth.uid in existing().visibleToUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.visibleToUids;
+
+      allow create: if isValidId(momentId) &&
+        isSignedIn() &&
+        incoming().keys().hasAll([
+          'authorUid', 'authorName', 'authorFriendCode', 'imageUrl',
+          'caption', 'dayKey', 'visibleToUids', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'authorUid', 'authorName', 'authorFriendCode', 'imageUrl',
+          'mediaPath', 'caption', 'dayKey', 'visibleToUids', 'reactions', 'createdAt'
+        ]) &&
+        isValidDailyMoment(incoming()) &&
+        incoming().authorUid == request.auth.uid;
+
+      allow update: if isValidId(momentId) &&
+        isSignedIn() &&
+        request.auth.uid in existing().visibleToUids &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) &&
+        incoming().reactions is map &&
+        incoming().reactions.size() <= 50;
+
+      allow delete: if isValidId(momentId) &&
+        isSignedIn() &&
+        existing().authorUid == request.auth.uid;
     }
   }
 }

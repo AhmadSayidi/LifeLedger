@@ -144,6 +144,24 @@
         "isForceUpdate": { "type": "boolean" }
       },
       "required": ["latestVersionCode", "latestVersionName", "apkDownloadUrl", "releaseNotes", "isForceUpdate"]
+    },
+    "DailyMoment": {
+      "title": "DailyMoment",
+      "description": "Momen foto harian privat bergaya BeReal khusus circle teman dekat yang telah saling menerima.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorFriendCode": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "mediaPath": { "type": "string" },
+        "caption": { "type": "string" },
+        "dayKey": { "type": "string" },
+        "visibleToUids": { "type": "array", "items": { "type": "string" } },
+        "reactions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "authorFriendCode", "imageUrl", "caption", "dayKey", "visibleToUids", "createdAt"]
     }
   },
   "firestore": {
@@ -173,11 +191,15 @@
     },
     "/chats/{chatId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
-      "description": "Riwayat pesan real-time dengan participantUids terdenormalisasi."
+      "description": "Riwayat pesan real-time (teks, mood, split bill, foto, voice note, reaksi emoji) dengan participantUids terdenormalisasi."
     },
     "/splitBills/{billId}": {
       "schema": { "$ref": "#/entities/SplitBill" },
       "description": "Tagihan patungan (Split Bill) real-time yang hanya dibagikan ke partisipan terkait."
+    },
+    "/daily_moments/{momentId}": {
+      "schema": { "$ref": "#/entities/DailyMoment" },
+      "description": "Momen foto harian privat khusus teman dekat yang saling menerima permintaan."
     },
     "/app_config/{docId}": {
       "schema": { "$ref": "#/entities/AppConfig" },

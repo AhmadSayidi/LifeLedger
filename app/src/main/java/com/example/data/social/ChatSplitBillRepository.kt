@@ -9,6 +9,10 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -165,7 +169,10 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         moodLabel: String? = null,
         splitBillId: String? = null,
         splitBillTitle: String? = null,
-        splitBillTotal: Long? = null
+        splitBillTotal: Long? = null,
+        mediaUrl: String? = null,
+        mediaPath: String? = null,
+        mediaDurationMs: Long? = null
     ): Result<String> {
         var path = "chats"
         return try {
@@ -175,6 +182,8 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
             val previewText = when (messageType) {
                 SocialConstants.MSG_MOOD -> "Mood: ${moodLabel ?: "Harian"}"
                 SocialConstants.MSG_SPLIT_BILL -> "Split Bill: ${splitBillTitle ?: safeText}"
+                SocialConstants.MSG_IMAGE -> if (safeText.isNotBlank()) "📷 $safeText" else "📷 Foto"
+                SocialConstants.MSG_VOICE -> "🎤 Voice Note (${SocialMediaHelper.formatDurationMmSs(mediaDurationMs ?: 0L)})"
                 else -> safeText
             }.take(300)
             if (messageType == SocialConstants.MSG_TEXT && safeText.isEmpty()) {
@@ -185,47 +194,27 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
             val chatId = SocialConstants.buildChatId(uid, friendUid)
             val chatRef = db.collection("chats").document(chatId)
             path = chatRef.path
-
-            val chatSnap = chatRef.get().await()
-            if (chatSnap.exists()) {
-                chatRef.update(
-                    mapOf(
-                        "lastMessageText" to previewText,
-                        "lastMessageType" to messageType,
-                        "lastSenderUid" to uid,
-                        "lastReadAt.$uid" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            } else {
-                chatRef.set(
-                    mapOf(
-                        "participantUids" to participants,
-                        "lastMessageText" to previewText,
-                        "lastMessageType" to messageType,
-                        "lastSenderUid" to uid,
-                        "lastReadAt" to mapOf(uid to FieldValue.serverTimestamp()),
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            }
+            upsertChatRoomHeader(chatRef, participants, previewText, messageType, uid)
 
             val msgRef = chatRef.collection("messages").document()
             path = msgRef.path
-            val msgPayload = mapOf<String, Any?>(
+            val msgPayload = hashMapOf<String, Any>(
                 "senderUid" to uid,
                 "senderName" to SocialUtils.sanitizeDisplayName(senderName),
                 "participantUids" to participants,
                 "messageType" to messageType,
                 "text" to safeText,
-                "moodLevel" to moodLevel?.coerceIn(1, 5)?.toLong(),
-                "moodLabel" to moodLabel?.trim()?.take(40)?.takeIf { it.isNotEmpty() },
-                "splitBillId" to splitBillId?.trim()?.take(128)?.takeIf { it.isNotEmpty() },
-                "splitBillTitle" to splitBillTitle?.trim()?.take(100)?.takeIf { it.isNotEmpty() },
-                "splitBillTotal" to splitBillTotal?.coerceIn(0L, 1_100_000_000L),
+                "reactions" to emptyMap<String, String>(),
                 "createdAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null }
+            )
+            moodLevel?.let { msgPayload["moodLevel"] = it.coerceIn(1, 5).toLong() }
+            moodLabel?.trim()?.take(40)?.takeIf { it.isNotEmpty() }?.let { msgPayload["moodLabel"] = it }
+            splitBillId?.trim()?.take(128)?.takeIf { it.isNotEmpty() }?.let { msgPayload["splitBillId"] = it }
+            splitBillTitle?.trim()?.take(100)?.takeIf { it.isNotEmpty() }?.let { msgPayload["splitBillTitle"] = it }
+            splitBillTotal?.let { msgPayload["splitBillTotal"] = it.coerceIn(0L, 1_100_000_000L) }
+            mediaUrl?.trim()?.take(900_000)?.takeIf { it.isNotEmpty() }?.let { msgPayload["mediaUrl"] = it }
+            mediaPath?.trim()?.take(300)?.takeIf { it.isNotEmpty() }?.let { msgPayload["mediaPath"] = it }
+            mediaDurationMs?.let { msgPayload["mediaDurationMs"] = it.coerceIn(0L, 60_000L) }
 
             msgRef.set(msgPayload).await()
             Result.success(msgRef.id)
@@ -233,6 +222,257 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun upsertChatRoomHeader(
+        chatRef: com.google.firebase.firestore.DocumentReference,
+        participants: List<String>,
+        previewText: String,
+        messageType: String,
+        uid: String
+    ) {
+        val chatSnap = chatRef.get().await()
+        if (chatSnap.exists()) {
+            chatRef.update(
+                mapOf(
+                    "lastMessageText" to previewText,
+                    "lastMessageType" to messageType,
+                    "lastSenderUid" to uid,
+                    "lastReadAt.$uid" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } else {
+            chatRef.set(
+                mapOf(
+                    "participantUids" to participants,
+                    "lastMessageText" to previewText,
+                    "lastMessageType" to messageType,
+                    "lastSenderUid" to uid,
+                    "lastReadAt" to mapOf(uid to FieldValue.serverTimestamp()),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
+    suspend fun uploadAndSendChatImage(
+        friendUid: String,
+        senderName: String,
+        jpegBytes: ByteArray,
+        caption: String,
+        onProgress: (Float) -> Unit
+    ): Result<String> {
+        auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("Silakan masuk dengan Google terlebih dahulu."))
+        if (jpegBytes.size > SocialMediaHelper.MAX_MEDIA_RAW_BYTES) {
+            return Result.failure(IllegalArgumentException("Ukuran foto masih terlalu besar untuk disimpan di Firestore."))
+        }
+        onProgress(0.45f)
+        val dataUri = SocialMediaHelper.encodeImageToDataUri(jpegBytes)
+        if (dataUri.length > 880_000) {
+            return Result.failure(IllegalArgumentException("Data foto melebihi batas aman dokumen Firestore."))
+        }
+        onProgress(0.75f)
+        val result = sendChatMessage(
+            friendUid = friendUid,
+            senderName = senderName,
+            messageType = SocialConstants.MSG_IMAGE,
+            text = caption.take(240),
+            mediaUrl = dataUri
+        )
+        if (result.isSuccess) onProgress(1f)
+        return result
+    }
+
+    suspend fun uploadAndSendVoiceNote(
+        friendUid: String,
+        senderName: String,
+        audioFile: File,
+        durationMs: Long,
+        onProgress: (Float) -> Unit
+    ): Result<String> {
+        auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("Silakan masuk dengan Google terlebih dahulu."))
+        val bytes = runCatching { audioFile.readBytes() }.getOrElse { return Result.failure(it) }
+        if (bytes.size > SocialMediaHelper.MAX_MEDIA_RAW_BYTES) {
+            return Result.failure(IllegalArgumentException("Voice note terlalu panjang (maks ${SocialMediaHelper.MAX_VOICE_DURATION_MS / 1000} detik)."))
+        }
+        onProgress(0.45f)
+        val dataUri = SocialMediaHelper.encodeAudioToDataUri(bytes)
+        if (dataUri.length > 880_000) {
+            return Result.failure(IllegalArgumentException("Data voice note melebihi batas aman dokumen Firestore."))
+        }
+        onProgress(0.75f)
+        val result = sendChatMessage(
+            friendUid = friendUid,
+            senderName = senderName,
+            messageType = SocialConstants.MSG_VOICE,
+            text = "",
+            mediaUrl = dataUri,
+            mediaDurationMs = durationMs.coerceIn(0L, SocialMediaHelper.MAX_VOICE_DURATION_MS)
+        )
+        if (result.isSuccess) onProgress(1f)
+        return result
+    }
+
+    suspend fun toggleMessageReaction(
+        friendUid: String,
+        messageId: String,
+        currentReactions: Map<String, String>,
+        emoji: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
+        val chatId = SocialConstants.buildChatId(uid, friendUid)
+        val path = "chats/$chatId/messages/$messageId"
+        return try {
+            val next = currentReactions.toMutableMap()
+            if (next[uid] == emoji) {
+                next.remove(uid)
+            } else {
+                next[uid] = emoji
+            }
+            db.collection("chats")
+                .document(chatId)
+                .collection("messages")
+                .document(messageId)
+                .update("reactions", next)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Private Close-Friends Daily Moments (BeReal-style) ---
+    fun observeDailyMoments(uid: String): Flow<List<RemoteDailyMoment>> = flow {
+        if (uid.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "daily_moments"
+        emitAll(
+            db.collection("daily_moments")
+                .whereArrayContains("visibleToUids", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc -> parseDailyMoment(doc) }
+                        .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                }
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(fsError ?: error, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun uploadAndCreateDailyMoment(
+        authorName: String,
+        authorFriendCode: String,
+        acceptedFriendUids: Set<String>,
+        jpegBytes: ByteArray,
+        caption: String,
+        onProgress: (Float) -> Unit
+    ): Result<RemoteDailyMoment> {
+        var docPath = "daily_moments"
+        return try {
+            val uid = requireUserId()
+            if (jpegBytes.size > SocialMediaHelper.MAX_MEDIA_RAW_BYTES) {
+                return Result.failure(IllegalArgumentException("Ukuran foto momen masih terlalu besar untuk Firestore."))
+            }
+            onProgress(0.42f)
+            val dataUri = SocialMediaHelper.encodeImageToDataUri(jpegBytes)
+            if (dataUri.length > 880_000) {
+                return Result.failure(IllegalArgumentException("Data foto momen melebihi batas aman dokumen Firestore."))
+            }
+            onProgress(0.75f)
+            val dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val visible = (acceptedFriendUids + uid).distinct().take(50)
+            val momentId = "${uid}_$dayKey"
+            val docRef = db.collection("daily_moments").document(momentId)
+            docPath = docRef.path
+
+            val safeName = SocialUtils.sanitizeDisplayName(authorName)
+            val cleanCaption = caption.trim().take(200)
+            val payload = hashMapOf<String, Any>(
+                "authorUid" to uid,
+                "authorName" to safeName,
+                "authorFriendCode" to authorFriendCode.take(20),
+                "imageUrl" to dataUri,
+                "caption" to cleanCaption,
+                "dayKey" to dayKey,
+                "visibleToUids" to visible,
+                "reactions" to emptyMap<String, String>(),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            onProgress(1f)
+            Result.success(
+                RemoteDailyMoment(
+                    momentId = momentId,
+                    authorUid = uid,
+                    authorName = safeName,
+                    authorFriendCode = authorFriendCode,
+                    imageUrl = dataUri,
+                    caption = cleanCaption,
+                    dayKey = dayKey,
+                    visibleToUids = visible
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleMomentReaction(
+        momentId: String,
+        currentReactions: Map<String, String>,
+        emoji: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
+        val path = "daily_moments/$momentId"
+        return try {
+            val next = currentReactions.toMutableMap()
+            if (next[uid] == emoji) next.remove(uid) else next[uid] = emoji
+            db.collection("daily_moments").document(momentId)
+                .update("reactions", next)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteDailyMoment(momentId: String, @Suppress("UNUSED_PARAMETER") mediaPath: String? = null): Result<Unit> {
+        val path = "daily_moments/$momentId"
+        return try {
+            requireUserId()
+            db.collection("daily_moments").document(momentId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
@@ -395,6 +635,12 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
             val data = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return null
             @Suppress("UNCHECKED_CAST")
             val participants = (data["participantUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+            val rawReactions = data["reactions"] as? Map<*, *> ?: emptyMap<Any, Any>()
+            val reactions = rawReactions.entries.mapNotNull { (k, v) ->
+                val key = k as? String ?: return@mapNotNull null
+                val emoji = v as? String ?: return@mapNotNull null
+                key to emoji
+            }.toMap()
             RemoteChatMessage(
                 messageId = doc.id,
                 senderUid = data["senderUid"] as? String ?: "",
@@ -407,6 +653,38 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
                 splitBillId = data["splitBillId"] as? String,
                 splitBillTitle = data["splitBillTitle"] as? String,
                 splitBillTotal = (data["splitBillTotal"] as? Number)?.toLong(),
+                mediaUrl = data["mediaUrl"] as? String,
+                mediaPath = data["mediaPath"] as? String,
+                mediaDurationMs = (data["mediaDurationMs"] as? Number)?.toLong(),
+                reactions = reactions,
+                createdAt = data["createdAt"] as? com.google.firebase.Timestamp
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseDailyMoment(doc: DocumentSnapshot): RemoteDailyMoment? {
+        return try {
+            val data = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return null
+            val visible = (data["visibleToUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+            val rawReactions = data["reactions"] as? Map<*, *> ?: emptyMap<Any, Any>()
+            val reactions = rawReactions.entries.mapNotNull { (k, v) ->
+                val key = k as? String ?: return@mapNotNull null
+                val emoji = v as? String ?: return@mapNotNull null
+                key to emoji
+            }.toMap()
+            RemoteDailyMoment(
+                momentId = doc.id,
+                authorUid = data["authorUid"] as? String ?: "",
+                authorName = data["authorName"] as? String ?: "",
+                authorFriendCode = data["authorFriendCode"] as? String ?: "",
+                imageUrl = data["imageUrl"] as? String ?: "",
+                mediaPath = data["mediaPath"] as? String,
+                caption = data["caption"] as? String ?: "",
+                dayKey = data["dayKey"] as? String ?: "",
+                visibleToUids = visible,
+                reactions = reactions,
                 createdAt = data["createdAt"] as? com.google.firebase.Timestamp
             )
         } catch (_: Exception) {

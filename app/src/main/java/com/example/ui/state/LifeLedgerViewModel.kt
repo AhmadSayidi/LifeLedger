@@ -54,11 +54,14 @@ import com.example.data.local.entity.TransactionEntity
 import com.example.data.local.entity.TransferPresetEntity
 import com.example.data.local.entity.GamificationEventEntity
 import com.example.data.local.entity.GamificationProfileEntity
+import com.example.data.social.MediaUploadItem
 import com.example.data.social.RemoteChatMessage
+import com.example.data.social.RemoteDailyMoment
 import com.example.data.social.RemoteFriendEntry
 import com.example.data.social.RemoteFriendRequest
 import com.example.data.social.RemoteSplitBill
 import com.example.data.social.SocialConstants
+import com.example.data.social.SocialMediaHelper
 import com.example.data.social.SocialUiState
 import com.example.data.social.friendlyFirestoreMessage
 import com.example.data.update.AppUpdateInfo
@@ -140,9 +143,22 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     private val _friendLastReadAtMillis = MutableStateFlow<Long?>(null)
     val friendLastReadAtMillis: StateFlow<Long?> = _friendLastReadAtMillis.asStateFlow()
 
+    private val _pendingChatUploads = MutableStateFlow<List<MediaUploadItem>>(emptyList())
+    val pendingChatUploads: StateFlow<List<MediaUploadItem>> = _pendingChatUploads.asStateFlow()
+
+    private val _dailyMoments = MutableStateFlow<List<RemoteDailyMoment>>(emptyList())
+    val dailyMoments: StateFlow<List<RemoteDailyMoment>> = _dailyMoments.asStateFlow()
+
+    private val _isUploadingMoment = MutableStateFlow(false)
+    val isUploadingMoment: StateFlow<Boolean> = _isUploadingMoment.asStateFlow()
+
+    private val _momentUploadProgress = MutableStateFlow(0f)
+    val momentUploadProgress: StateFlow<Float> = _momentUploadProgress.asStateFlow()
+
     private var friendsObserveJob: Job? = null
     private var friendRequestsObserveJob: Job? = null
     private var splitBillsObserveJob: Job? = null
+    private var dailyMomentsObserveJob: Job? = null
     private var chatSummariesObserveJob: Job? = null
     private var chatMessagesObserveJob: Job? = null
     private var chatReadObserveJob: Job? = null
@@ -1633,6 +1649,8 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         friendRequestsObserveJob = null
         splitBillsObserveJob?.cancel()
         splitBillsObserveJob = null
+        dailyMomentsObserveJob?.cancel()
+        dailyMomentsObserveJob = null
         chatSummariesObserveJob?.cancel()
         chatSummariesObserveJob = null
         chatMessagesObserveJob?.cancel()
@@ -1644,6 +1662,8 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         lastChatSummaryTimestamps.clear()
         hasLoadedInitialChatSummaries = false
         _splitBills.value = emptyList()
+        _dailyMoments.value = emptyList()
+        _pendingChatUploads.value = emptyList()
         _activeChatMessages.value = emptyList()
         _activeChatFriend.value = null
         _friendLastReadAtMillis.value = null
@@ -1796,6 +1816,15 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                                 }
                             }
                     }
+                }
+        }
+        dailyMomentsObserveJob = viewModelScope.launch {
+            chatSplitRepo.observeDailyMoments(uid)
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                }
+                .collect { moments ->
+                    _dailyMoments.value = moments
                 }
         }
     }
@@ -2092,6 +2121,146 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             _chatError.value = msg
             _toastMessage.emit(msg)
         }
+    }
+
+    fun sendChatImage(friendUid: String, imageUri: android.net.Uri, caption: String = "") = viewModelScope.launch {
+        val uid = _socialState.value.uid
+        if (uid.isBlank()) return@launch
+        val senderName = _socialState.value.displayName.ifBlank { "Pengguna" }
+        val chatId = SocialConstants.buildChatId(uid, friendUid)
+        val localId = "img_${System.currentTimeMillis()}"
+        _pendingChatUploads.update {
+            it + MediaUploadItem(
+                localId = localId,
+                chatId = chatId,
+                messageType = SocialConstants.MSG_IMAGE,
+                localPreviewUri = imageUri.toString(),
+                progress = 0.08f
+            )
+        }
+        val compressed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            SocialMediaHelper.compressImageToJpegBytes(container.appContext, imageUri)
+        }
+        if (compressed == null) {
+            _pendingChatUploads.update { list -> list.filterNot { it.localId == localId } }
+            _toastMessage.emit("Gagal membaca atau mengompresi foto.")
+            return@launch
+        }
+        val res = chatSplitRepo.uploadAndSendChatImage(
+            friendUid = friendUid,
+            senderName = senderName,
+            jpegBytes = compressed,
+            caption = caption,
+            onProgress = { pct ->
+                _pendingChatUploads.update { list ->
+                    list.map { if (it.localId == localId) it.copy(progress = pct) else it }
+                }
+            }
+        )
+        _pendingChatUploads.update { list -> list.filterNot { it.localId == localId } }
+        res.onFailure { err ->
+            val msg = err.message?.takeIf { it.isNotBlank() && err !is FirebaseFirestoreException }
+                ?: friendlyFirestoreMessage(err)
+            _toastMessage.emit("Gagal mengunggah foto: $msg")
+        }
+    }
+
+    fun sendChatVoiceNote(friendUid: String, audioFile: File, durationMs: Long) = viewModelScope.launch {
+        val uid = _socialState.value.uid
+        if (uid.isBlank()) return@launch
+        val senderName = _socialState.value.displayName.ifBlank { "Pengguna" }
+        val chatId = SocialConstants.buildChatId(uid, friendUid)
+        val localId = "vn_${System.currentTimeMillis()}"
+        _pendingChatUploads.update {
+            it + MediaUploadItem(
+                localId = localId,
+                chatId = chatId,
+                messageType = SocialConstants.MSG_VOICE,
+                durationMs = durationMs,
+                progress = 0.1f
+            )
+        }
+        val res = chatSplitRepo.uploadAndSendVoiceNote(
+            friendUid = friendUid,
+            senderName = senderName,
+            audioFile = audioFile,
+            durationMs = durationMs,
+            onProgress = { pct ->
+                _pendingChatUploads.update { list ->
+                    list.map { if (it.localId == localId) it.copy(progress = pct) else it }
+                }
+            }
+        )
+        runCatching { audioFile.delete() }
+        _pendingChatUploads.update { list -> list.filterNot { it.localId == localId } }
+        res.onFailure { err ->
+            val msg = err.message?.takeIf { it.isNotBlank() && err !is FirebaseFirestoreException }
+                ?: friendlyFirestoreMessage(err)
+            _toastMessage.emit("Gagal mengirim voice note: $msg")
+        }
+    }
+
+    fun toggleChatMessageReaction(
+        friendUid: String,
+        message: RemoteChatMessage,
+        emoji: String
+    ) = viewModelScope.launch {
+        chatSplitRepo.toggleMessageReaction(
+            friendUid = friendUid,
+            messageId = message.messageId,
+            currentReactions = message.reactions,
+            emoji = emoji
+        ).onFailure { err ->
+            _toastMessage.emit(friendlyFirestoreMessage(err))
+        }
+    }
+
+    fun postDailyMoment(imageUri: android.net.Uri, caption: String, onSuccess: () -> Unit = {}) = viewModelScope.launch {
+        val social = _socialState.value
+        if (!social.isSignedIn || social.uid.isBlank()) {
+            _toastMessage.emit("Silakan masuk dengan Google terlebih dahulu.")
+            return@launch
+        }
+        _isUploadingMoment.value = true
+        _momentUploadProgress.value = 0.08f
+        val compressed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            SocialMediaHelper.compressImageToJpegBytes(container.appContext, imageUri)
+        }
+        if (compressed == null) {
+            _isUploadingMoment.value = false
+            _momentUploadProgress.value = 0f
+            _toastMessage.emit("Gagal membaca atau mengompresi foto momen.")
+            return@launch
+        }
+        val res = chatSplitRepo.uploadAndCreateDailyMoment(
+            authorName = social.displayName.ifBlank { "Pengguna LifeLedger" },
+            authorFriendCode = social.friendCode,
+            acceptedFriendUids = social.acceptedRequestUids,
+            jpegBytes = compressed,
+            caption = caption,
+            onProgress = { pct -> _momentUploadProgress.value = pct }
+        )
+        _isUploadingMoment.value = false
+        _momentUploadProgress.value = 0f
+        res.onSuccess {
+            onSuccess()
+            _toastMessage.emit("Momen harian berhasil dibagikan ke teman dekat!")
+        }.onFailure { err ->
+            val msg = err.message?.takeIf { it.isNotBlank() && err !is FirebaseFirestoreException }
+                ?: friendlyFirestoreMessage(err)
+            _toastMessage.emit("Gagal mengunggah momen: $msg")
+        }
+    }
+
+    fun toggleMomentReaction(moment: RemoteDailyMoment, emoji: String) = viewModelScope.launch {
+        chatSplitRepo.toggleMomentReaction(moment.momentId, moment.reactions, emoji)
+            .onFailure { err -> _toastMessage.emit(friendlyFirestoreMessage(err)) }
+    }
+
+    fun deleteDailyMoment(moment: RemoteDailyMoment) = viewModelScope.launch {
+        chatSplitRepo.deleteDailyMoment(moment.momentId, moment.mediaPath)
+            .onSuccess { _toastMessage.emit("Momen harian dihapus.") }
+            .onFailure { err -> _toastMessage.emit(friendlyFirestoreMessage(err)) }
     }
 
     fun createSplitBill(

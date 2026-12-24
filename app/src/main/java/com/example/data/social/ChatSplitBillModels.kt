@@ -12,6 +12,10 @@ object SocialConstants {
     const val MSG_TEXT = "TEXT"
     const val MSG_MOOD = "MOOD"
     const val MSG_SPLIT_BILL = "SPLIT_BILL"
+    const val MSG_IMAGE = "IMAGE"
+    const val MSG_VOICE = "VOICE"
+
+    val QUICK_REACTIONS: List<String> = listOf("❤️", "😂", "🥺", "🔥", "👍")
 
     const val SPLIT_EVEN = "EVEN"
     const val SPLIT_CUSTOM = "CUSTOM"
@@ -52,7 +56,37 @@ data class RemoteChatMessage(
     val splitBillId: String? = null,
     val splitBillTitle: String? = null,
     val splitBillTotal: Long? = null,
+    val mediaUrl: String? = null,
+    val mediaPath: String? = null,
+    val mediaDurationMs: Long? = null,
+    val reactions: Map<String, String> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RemoteDailyMoment(
+    val momentId: String = "",
+    val authorUid: String = "",
+    val authorName: String = "",
+    val authorFriendCode: String = "",
+    val imageUrl: String = "",
+    val mediaPath: String? = null,
+    val caption: String = "",
+    val dayKey: String = "",
+    val visibleToUids: List<String> = emptyList(),
+    val reactions: Map<String, String> = emptyMap(),
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+data class MediaUploadItem(
+    val localId: String,
+    val chatId: String,
+    val messageType: String,
+    val localPreviewUri: String = "",
+    val durationMs: Long = 0L,
+    val progress: Float = 0f,
+    val error: String? = null
 )
 
 @Keep

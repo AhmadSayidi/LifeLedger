@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -89,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.core.util.formatTimeOnly
 import com.example.data.social.LeaderboardEntry
+import com.example.data.social.RemoteDailyMoment
 import com.example.data.social.RemoteFriendEntry
 import com.example.data.social.RemoteFriendRequest
 import com.example.data.social.RemoteSplitBill
@@ -112,6 +114,12 @@ fun SocialScreen(
     snackbarHostState: SnackbarHostState,
     initialTab: Int = 0,
     splitBills: List<RemoteSplitBill> = emptyList(),
+    dailyMoments: List<RemoteDailyMoment> = emptyList(),
+    isUploadingMoment: Boolean = false,
+    momentUploadProgress: Float = 0f,
+    onPostDailyMoment: (Uri, String, () -> Unit) -> Unit = { _, _, _ -> },
+    onToggleMomentReaction: (RemoteDailyMoment, String) -> Unit = { _, _ -> },
+    onDeleteDailyMoment: (RemoteDailyMoment) -> Unit = {},
     onAuthSucceeded: () -> Unit,
     onSignedOut: () -> Unit,
     onAddFriendByCode: (String, () -> Unit) -> Unit,
@@ -653,6 +661,21 @@ fun SocialScreen(
                                 }
                             }
                         }
+                    }
+
+                    // Private BeReal-style Daily Moments section (visible strictly to author + accepted friends)
+                    item {
+                        DailyMomentsSection(
+                            currentUid = socialState.uid,
+                            moments = dailyMoments,
+                            acceptedFriendCount = acceptedFriends.size,
+                            isUploading = isUploadingMoment,
+                            uploadProgress = momentUploadProgress,
+                            onPostMoment = onPostDailyMoment,
+                            onToggleReaction = onToggleMomentReaction,
+                            onDeleteMoment = onDeleteDailyMoment,
+                            onShowToast = onShowToast
+                        )
                     }
 
                     // Send Friend Request Card (two-way approval)
