@@ -23,6 +23,11 @@ object SocialConstants {
     const val BILL_OPEN = "OPEN"
     const val BILL_SETTLED = "SETTLED"
 
+    const val REQ_PENDING = "PENDING"
+    const val REQ_ACCEPTED = "ACCEPTED"
+    const val REQ_REJECTED = "REJECTED"
+    const val REQ_CANCELLED = "CANCELLED"
+
     fun buildChatId(uidA: String, uidB: String): String =
         listOf(uidA.trim(), uidB.trim()).sorted().joinToString("_")
 
@@ -48,6 +53,17 @@ data class RemoteChatMessage(
     val splitBillTitle: String? = null,
     val splitBillTotal: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RemoteChatSummary(
+    val chatId: String = "",
+    val participantUids: List<String> = emptyList(),
+    val lastMessageText: String = "",
+    val lastMessageType: String = SocialConstants.MSG_TEXT,
+    val lastSenderUid: String = "",
+    val updatedAtMillis: Long = 0L
 )
 
 @Keep

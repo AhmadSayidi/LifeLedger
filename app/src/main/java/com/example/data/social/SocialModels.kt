@@ -15,6 +15,7 @@ data class RemoteUserProfile(
     val displayName: String = "",
     val email: String? = null,
     val friendCode: String = "",
+    val fcmToken: String? = null,
     val level: Long = 1L,
     val totalXp: Long = 0L,
     val weeklyXp: Long = 0L,
@@ -30,12 +31,29 @@ data class RemoteFriendEntry(
     val friendUid: String = "",
     val friendCode: String = "",
     val displayName: String = "",
+    val status: String = "ACCEPTED",
     val level: Long = 1L,
     val totalXp: Long = 0L,
     val weeklyXp: Long = 0L,
     val currentStreak: Long = 0L,
     val weekKey: String = "",
     @ServerTimestamp val addedAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RemoteFriendRequest(
+    val requestId: String = "",
+    val fromUid: String = "",
+    val fromName: String = "",
+    val fromFriendCode: String = "",
+    val toUid: String = "",
+    val toName: String = "",
+    val toFriendCode: String = "",
+    val participantUids: List<String> = emptyList(),
+    val status: String = "PENDING",
+    @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -74,6 +92,9 @@ data class SocialUiState(
     val isAddingFriend: Boolean = false,
     val lastSyncedAtMillis: Long = 0L,
     val friends: List<RemoteFriendEntry> = emptyList(),
+    val incomingRequests: List<RemoteFriendRequest> = emptyList(),
+    val sentRequests: List<RemoteFriendRequest> = emptyList(),
+    val acceptedRequestUids: Set<String> = emptySet(),
     val statusNotice: String? = null,
     val errorMessage: String? = null
 )
@@ -121,4 +142,13 @@ object SocialUtils {
 
     fun effectiveWeeklyXp(weeklyXp: Long, weekKey: String, currentWeekKey: String): Long =
         if (weekKey == currentWeekKey) weeklyXp.coerceAtLeast(0L) else 0L
+
+    fun normalizeUsernameKey(raw: String): String =
+        raw.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "").take(48)
+
+    fun sha256Hex(raw: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(raw.trim().lowercase(Locale.US).toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
 }

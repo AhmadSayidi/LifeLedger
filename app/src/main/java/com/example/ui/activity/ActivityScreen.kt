@@ -93,7 +93,7 @@ fun ActivityScreen(
     onIncrementHabitProgress: (Long, String) -> Unit,
     onUpdateHabitTarget: (Long, String, String, String, Int) -> Unit,
     onToggleFreezeForDate: (Long, String) -> Unit,
-    onAddFreezeToken: (Long) -> Unit,
+    onOpenRewardShopDialog: () -> Unit = {},
     onSaveHabitAlarm: (HabitEntity, String, Boolean, String, Boolean, Boolean) -> Unit,
     onMarkVacationLeave: (String, String) -> Unit = { _, _ -> },
     onDeleteHabit: (Long) -> Unit,
@@ -149,7 +149,8 @@ fun ActivityScreen(
                 )
                 GamificationMiniBanner(
                     state = state,
-                    onClick = onOpenGamification
+                    onClick = onOpenGamification,
+                    onOpenChestClick = onOpenDailyChest
                 )
             }
 
@@ -195,7 +196,7 @@ fun ActivityScreen(
                     onIncrementHabitProgress = onIncrementHabitProgress,
                     onUpdateHabitTarget = onUpdateHabitTarget,
                     onToggleFreezeForDate = onToggleFreezeForDate,
-                    onAddFreezeToken = onAddFreezeToken,
+                    onOpenRewardShopDialog = onOpenRewardShopDialog,
                     onSaveHabitAlarm = onSaveHabitAlarm,
                     onMarkVacationLeave = onMarkVacationLeave,
                     onDeleteHabit = onDeleteHabit
@@ -241,7 +242,7 @@ private fun MoodTabContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -378,7 +379,7 @@ private fun ActivityLogTabContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -447,7 +448,7 @@ private fun ScheduleTabContent(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { SectionHeader(title = "Semua Jadwal (${state.life.schedules.size})") }
@@ -514,7 +515,7 @@ private fun HabitTabContent(
     onIncrementHabitProgress: (Long, String) -> Unit,
     onUpdateHabitTarget: (Long, String, String, String, Int) -> Unit,
     onToggleFreezeForDate: (Long, String) -> Unit,
-    onAddFreezeToken: (Long) -> Unit,
+    onOpenRewardShopDialog: () -> Unit,
     onSaveHabitAlarm: (HabitEntity, String, Boolean, String, Boolean, Boolean) -> Unit,
     onMarkVacationLeave: (String, String) -> Unit,
     onDeleteHabit: (Long) -> Unit
@@ -533,14 +534,14 @@ private fun HabitTabContent(
         (0..6).map { shiftIsoDate(today, it - offsetFromMonday) }.toSet()
     }
     val totalStreak = state.life.habits.sumOf { it.currentStreak }
-    val totalFreezes = state.life.habits.sumOf { it.freezeCount }
+    val globalFreezes = state.gamification.profile.streakFreezes
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Duolingo-style Streak & Freeze Summary Banner
+        // Duolingo-style Streak & Global Freeze Summary Banner
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -563,7 +564,11 @@ private fun HabitTabContent(
                         color = MaterialTheme.colorScheme.onTertiaryContainer
                     )
                 }
-                LedgerCard(containerColor = semantic.transferContainer, modifier = Modifier.weight(1f)) {
+                LedgerCard(
+                    onClick = { if (globalFreezes == 0) onOpenRewardShopDialog() },
+                    containerColor = semantic.transferContainer,
+                    modifier = Modifier.weight(1f).testTag("habit_global_freeze_card")
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(
                             Icons.Outlined.AcUnit,
@@ -575,7 +580,7 @@ private fun HabitTabContent(
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "$totalFreezes token",
+                        text = "$globalFreezes/${GamificationEngine.MAX_STREAK_FREEZES}",
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -614,6 +619,8 @@ private fun HabitTabContent(
         } else {
             items(state.life.habits, key = { "hab_${it.id}" }) { habit ->
                 val doneToday = habit.id in completedTodayIds
+                val todayLog = state.life.habitLogs.firstOrNull { it.habitId == habit.id && it.logDate == today }
+                val todayFrozen = todayLog?.isFrozen == true && !todayLog.completed
                 val yesterdayLog = state.life.habitLogs.firstOrNull { it.habitId == habit.id && it.logDate == yesterday }
                 val yesterdayMissed = yesterdayLog == null
                 val yesterdayFrozen = yesterdayLog?.isFrozen == true && !yesterdayLog.completed
@@ -732,23 +739,6 @@ private fun HabitTabContent(
                                 textColor = MaterialTheme.colorScheme.onSecondaryContainer,
                                 containerColor = MaterialTheme.colorScheme.secondaryContainer
                             )
-                            Surface(
-                                shape = MaterialTheme.shapes.small,
-                                color = semantic.transferContainer
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(Icons.Outlined.AcUnit, contentDescription = null, tint = semantic.transfer, modifier = Modifier.size(13.dp))
-                                    Text(
-                                        text = "${habit.freezeCount}",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = semantic.transfer
-                                    )
-                                }
-                            }
                         }
                         Row {
                             IconButton(
@@ -770,11 +760,40 @@ private fun HabitTabContent(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         HabitWeekStrip(habitId = habit.id, logs = state.life.habitLogs, datesLast7 = last7Dates)
-                        TextButton(
-                            onClick = { onAddFreezeToken(habit.id) },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                        ) {
-                            Text("+ Freeze", style = MaterialTheme.typography.labelSmall, color = semantic.transfer)
+                        when {
+                            todayFrozen -> {
+                                OutlinedButton(
+                                    onClick = { onToggleFreezeForDate(habit.id, today) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("habit_unfreeze_today_${habit.id}")
+                                ) {
+                                    Icon(Icons.Outlined.AcUnit, contentDescription = null, tint = semantic.transfer, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Batal Freeze", style = MaterialTheme.typography.labelSmall, color = semantic.transfer)
+                                }
+                            }
+                            !doneToday && globalFreezes > 0 -> {
+                                FilledTonalButton(
+                                    onClick = { onToggleFreezeForDate(habit.id, today) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("habit_use_freeze_${habit.id}")
+                                ) {
+                                    Icon(Icons.Outlined.AcUnit, contentDescription = null, tint = semantic.transfer, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Gunakan Freeze", style = MaterialTheme.typography.labelSmall, color = semantic.transfer)
+                                }
+                            }
+                            !doneToday && globalFreezes == 0 -> {
+                                OutlinedButton(
+                                    onClick = onOpenRewardShopDialog,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("habit_buy_freeze_${habit.id}")
+                                ) {
+                                    Icon(Icons.Outlined.AcUnit, contentDescription = null, tint = semantic.transfer, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Beli Freeze", style = MaterialTheme.typography.labelSmall, color = semantic.transfer)
+                                }
+                            }
                         }
                     }
 
@@ -830,7 +849,7 @@ private fun HabitTabContent(
                         }
                     }
 
-                    if (yesterdayMissed && habit.freezeCount > 0) {
+                    if (yesterdayMissed && globalFreezes > 0) {
                         Spacer(Modifier.height(6.dp))
                         FilledTonalButton(
                             onClick = { onToggleFreezeForDate(habit.id, yesterday) },
@@ -838,7 +857,7 @@ private fun HabitTabContent(
                         ) {
                             Icon(Icons.Outlined.AcUnit, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Lindungi Kemarin dengan Streak Freeze")
+                            Text("Lindungi Kemarin dengan Streak Freeze (-1 stok)")
                         }
                     } else if (yesterdayFrozen) {
                         Spacer(Modifier.height(4.dp))

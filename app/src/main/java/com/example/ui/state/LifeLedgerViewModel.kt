@@ -7,6 +7,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.core.di.AppContainer
 import com.example.core.model.AccentPalette
 import com.example.core.model.AccountType
@@ -55,15 +56,19 @@ import com.example.data.local.entity.GamificationEventEntity
 import com.example.data.local.entity.GamificationProfileEntity
 import com.example.data.social.RemoteChatMessage
 import com.example.data.social.RemoteFriendEntry
+import com.example.data.social.RemoteFriendRequest
 import com.example.data.social.RemoteSplitBill
 import com.example.data.social.SocialConstants
 import com.example.data.social.SocialUiState
 import com.example.data.social.friendlyFirestoreMessage
+import com.example.data.update.AppUpdateInfo
+import com.example.domain.repository.DailyChestResult
 import com.example.domain.usecase.BalanceCalculator
 import com.example.domain.usecase.GamificationEngine
 import com.example.domain.usecase.RewardShopItem
 import com.example.notification.HabitAlarmScheduler
 import com.example.notification.ScheduleReminderScheduler
+import com.example.notification.SocialNotificationHelper
 import com.example.security.PinHasher
 import com.example.widget.WidgetUpdater
 import com.example.worker.AutoBackupScheduler
@@ -73,11 +78,13 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.messaging.FirebaseMessaging
 import java.io.File
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -106,6 +113,12 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     private val _showPulsaPriceReview = MutableStateFlow(false)
     val showPulsaPriceReview: StateFlow<Boolean> = _showPulsaPriceReview.asStateFlow()
 
+    private val _chestClaimResult = MutableStateFlow<DailyChestResult?>(null)
+    val chestClaimResult: StateFlow<DailyChestResult?> = _chestClaimResult.asStateFlow()
+
+    private val _availableUpdate = MutableStateFlow<AppUpdateInfo?>(null)
+    val availableUpdate: StateFlow<AppUpdateInfo?> = _availableUpdate.asStateFlow()
+
     private val socialRepo by lazy { container.socialRepository }
     private val chatSplitRepo by lazy { container.chatSplitBillRepository }
 
@@ -124,9 +137,19 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     private val _chatError = MutableStateFlow<String?>(null)
     val chatError: StateFlow<String?> = _chatError.asStateFlow()
 
+    private val _friendLastReadAtMillis = MutableStateFlow<Long?>(null)
+    val friendLastReadAtMillis: StateFlow<Long?> = _friendLastReadAtMillis.asStateFlow()
+
     private var friendsObserveJob: Job? = null
+    private var friendRequestsObserveJob: Job? = null
     private var splitBillsObserveJob: Job? = null
+    private var chatSummariesObserveJob: Job? = null
     private var chatMessagesObserveJob: Job? = null
+    private var chatReadObserveJob: Job? = null
+    private var seenIncomingRequestIds: MutableSet<String> = mutableSetOf()
+    private var hasLoadedInitialRequests: Boolean = false
+    private var lastChatSummaryTimestamps: MutableMap<String, Long> = mutableMapOf()
+    private var hasLoadedInitialChatSummaries: Boolean = false
     private var lastSyncedStatsSignature: String = ""
     private var authStateListener: FirebaseAuth.AuthStateListener? = null
     private var activeAuth: FirebaseAuth? = null
@@ -845,14 +868,113 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
 
     // --- Gamifikasi Offline ---
     fun openDailyChest() = viewModelScope.launch {
-        val msg = repo.openDailyChest()
+        val result = repo.openDailyChestDetailed()
+        _chestClaimResult.value = result
+        val msg = when {
+            result.alreadyOpened -> "Peti Harian hari ini sudah dibuka."
+            result.gotFreeFreeze -> "Peti dibuka! +${result.comboXp} XP Combo, +${result.coins} Koin & +1 Bonus Streak Freeze!"
+            else -> "Peti dibuka! +${result.comboXp} XP Combo & +${result.coins} Koin!"
+        }
         _toastMessage.emit(msg)
+        if (!result.alreadyOpened) {
+            forceSyncSocialStats()
+        }
+    }
+
+    fun dismissChestClaimDialog() {
+        _chestClaimResult.value = null
     }
 
     fun buyStreakFreeze() = viewModelScope.launch {
         repo.buyStreakFreeze()
             .onSuccess { _toastMessage.emit(it) }
             .onFailure { _toastMessage.emit(it.message ?: "Gagal membeli Streak Freeze.") }
+    }
+
+    // --- Developer Debug Menu (strictly gated) ---
+    fun isDeveloperDebugAllowed(): Boolean {
+        if (BuildConfig.DEBUG) return true
+        val devEmail = "sayidiahmad5@gmail.com"
+        if (_socialState.value.email.equals(devEmail, ignoreCase = true)) return true
+        return runCatching {
+            Firebase.auth.currentUser?.email.equals(devEmail, ignoreCase = true)
+        }.getOrDefault(false)
+    }
+
+    fun debugAddXp(amount: Long = 100L) = viewModelScope.launch {
+        if (!isDeveloperDebugAllowed()) {
+            _toastMessage.emit("Akses debug ditolak.")
+            return@launch
+        }
+        repo.debugAddXp(amount)
+        forceSyncSocialStats()
+        _toastMessage.emit("[Debug] +$amount XP ditambahkan.")
+    }
+
+    fun debugAddCoins(amount: Long = 100L) = viewModelScope.launch {
+        if (!isDeveloperDebugAllowed()) {
+            _toastMessage.emit("Akses debug ditolak.")
+            return@launch
+        }
+        repo.debugAddCoins(amount)
+        _toastMessage.emit("[Debug] +$amount Koin ditambahkan.")
+    }
+
+    // --- In-App Auto Update Checker (Firestore app_config/latest) ---
+    fun checkForAppUpdate(manual: Boolean = false) = viewModelScope.launch {
+        container.appUpdateChecker.checkForUpdate()
+            .onSuccess { updateInfo ->
+                if (updateInfo != null) {
+                    _availableUpdate.value = updateInfo
+                } else if (manual) {
+                    _toastMessage.emit("Kamu sudah menggunakan versi terbaru (v${BuildConfig.VERSION_NAME}).")
+                }
+            }
+            .onFailure { err ->
+                if (manual) {
+                    _toastMessage.emit("Gagal memeriksa update: ${friendlyFirestoreMessage(err)}")
+                }
+            }
+    }
+
+    fun dismissUpdateDialog() {
+        if (_availableUpdate.value?.isForceUpdate != true) {
+            _availableUpdate.value = null
+        }
+    }
+
+    fun debugAddStreakFreeze() = viewModelScope.launch {
+        if (!isDeveloperDebugAllowed()) {
+            _toastMessage.emit("Akses debug ditolak.")
+            return@launch
+        }
+        val before = uiState.value.gamification.profile.streakFreezes
+        repo.debugAddStreakFreeze()
+        val after = (before + 1).coerceAtMost(GamificationEngine.MAX_STREAK_FREEZES)
+        _toastMessage.emit(
+            if (before >= GamificationEngine.MAX_STREAK_FREEZES) "[Debug] Stok Streak Freeze sudah penuh (3/3)."
+            else "[Debug] +1 Streak Freeze ditambahkan ($after/3)."
+        )
+    }
+
+    fun debugResetDailyMissions() = viewModelScope.launch {
+        if (!isDeveloperDebugAllowed()) {
+            _toastMessage.emit("Akses debug ditolak.")
+            return@launch
+        }
+        repo.debugResetDailyMissions()
+        forceSyncSocialStats()
+        _toastMessage.emit("[Debug] Event & peti misi harian hari ini di-reset.")
+    }
+
+    fun debugSimulateMissedDay() = viewModelScope.launch {
+        if (!isDeveloperDebugAllowed()) {
+            _toastMessage.emit("Akses debug ditolak.")
+            return@launch
+        }
+        val msg = repo.debugSimulateMissedDay()
+        forceSyncSocialStats()
+        _toastMessage.emit("[Debug] $msg")
     }
 
     fun purchaseOrEquipReward(item: RewardShopItem) = viewModelScope.launch {
@@ -1205,18 +1327,21 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     fun toggleHabitToday(habitId: Long) = toggleHabitForDate(habitId, todayIsoDate())
 
     fun toggleFreezeForDate(habitId: Long, isoDate: String) = viewModelScope.launch {
+        val wasFrozen = uiState.value.life.habitLogs.any { it.habitId == habitId && it.logDate == isoDate && it.isFrozen }
+        val stockBefore = uiState.value.gamification.profile.streakFreezes
         val changed = repo.toggleFreezeForDate(habitId, isoDate)
         if (changed) {
             WidgetUpdater.refreshAll(container.appContext)
-            _toastMessage.emit("Status Streak Freeze diperbarui untuk $isoDate.")
+            _toastMessage.emit(
+                if (wasFrozen) "Freeze dibatalkan & stok dikembalikan (+1 Freeze)."
+                else "Streak Freeze digunakan untuk $isoDate (-1 stok)."
+            )
         } else {
-            _toastMessage.emit("Tidak bisa memakai Freeze (token habis atau hari sudah selesai).")
+            _toastMessage.emit(
+                if (stockBefore <= 0) "Stok Freeze habis (0/3). Beli di Toko Reward dengan Koin."
+                else "Tidak perlu Freeze — kebiasaan pada $isoDate sudah selesai."
+            )
         }
-    }
-
-    fun addFreezeToken(habitId: Long) = viewModelScope.launch {
-        repo.addFreezeToken(habitId)
-        _toastMessage.emit("Token Streak Freeze +1 ditambahkan.")
     }
 
     fun saveHabitAlarm(
@@ -1299,22 +1424,78 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         )
     }
 
+    fun setModuleSocialEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefsStore.setModuleSocialEnabled(enabled)
+        _toastMessage.emit(
+            if (enabled) "Modul Sosial & Momen diaktifkan."
+            else "Modul Sosial & Momen disembunyikan (tetap bisa diakses dari Pengaturan)."
+        )
+    }
+
+    fun markHomeCoachMarksSeen() = viewModelScope.launch {
+        prefsStore.setHomeCoachMarksSeen(true)
+    }
+
+    fun startDemoMode() = viewModelScope.launch {
+        container.seeder.seedDemoData()
+        container.repository.ensureDefaultTransferPresets()
+        container.repository.ensureGamificationProfileAndStreak()
+        prefsStore.setOnboardingCompleted(
+            pulsaEnabled = true,
+            investmentsEnabled = true,
+            socialEnabled = true,
+            isDemoMode = true
+        )
+        WidgetUpdater.refreshAll(container.appContext)
+        _toastMessage.emit("Mode Demo aktif — jelajahi semua fitur!")
+    }
+
     fun completeOnboarding(
         pulsaEnabled: Boolean,
         investmentsEnabled: Boolean,
-        loadTemplates: Boolean
+        socialEnabled: Boolean,
+        loadEmptyCategories: Boolean
     ) = viewModelScope.launch {
-        prefsStore.setOnboardingCompleted(pulsaEnabled, investmentsEnabled)
-        if (loadTemplates) {
-            val (cats, habits) = repo.loadQuickStarterTemplates()
-            if (cats > 0 || habits > 0) {
-                _toastMessage.emit("Siap digunakan! $cats kategori & $habits kebiasaan awal ditambahkan.")
+        container.seeder.seedDefaultCategoriesOnly()
+        container.repository.ensureDefaultTransferPresets()
+        container.repository.ensureGamificationProfileAndStreak()
+        prefsStore.setOnboardingCompleted(
+            pulsaEnabled = pulsaEnabled,
+            investmentsEnabled = investmentsEnabled,
+            socialEnabled = socialEnabled,
+            isDemoMode = false
+        )
+        if (loadEmptyCategories) {
+            val cats = repo.loadEmptyStarterCategoriesOnly()
+            if (cats > 0) {
+                _toastMessage.emit("Siap digunakan! $cats kategori kosong awal ditambahkan.")
             } else {
-                _toastMessage.emit("Profil disimpan. Selamat datang di LifeLedger!")
+                _toastMessage.emit("Akun bersih siap digunakan. Selamat datang di LifeLedger!")
             }
         } else {
-            _toastMessage.emit("Profil disimpan. Selamat datang di LifeLedger!")
+            _toastMessage.emit("Akun bersih siap digunakan. Selamat datang di LifeLedger!")
         }
+        WidgetUpdater.refreshAll(container.appContext)
+    }
+
+    fun exitDemoModeAndStartFresh() = viewModelScope.launch {
+        uiState.value.life.habits.forEach { habit ->
+            HabitAlarmScheduler.cancelHabitAlarm(container.appContext, habit.id)
+        }
+        uiState.value.life.schedules.forEach { schedule ->
+            ScheduleReminderScheduler.cancelReminder(container.appContext, schedule.id)
+        }
+        repo.wipeAllUserData()
+        prefsStore.setFreshStartCompleted(false)
+        prefsStore.setSessionFlags(hasCompletedOnboarding = false, isDemoMode = false)
+        detachFriendsListener()
+        lastSyncedStatsSignature = ""
+        _socialState.value = SocialUiState()
+        withContext(NonCancellable) {
+            runCatching { Firebase.auth.signOut() }
+        }
+        WidgetUpdater.refreshAll(container.appContext)
+        _toastMessage.emit("Mode Demo diakhiri. Masuk dengan akun Google untuk mulai bersih.")
     }
 
     fun setPaydayCycleStartDay(day: Int) = viewModelScope.launch {
@@ -1399,6 +1580,9 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             // Safe fallback when Firebase isn't initialized in JVM unit tests
         }
 
+        // Silent in-app update check on app launch (reads public app_config/latest)
+        checkForAppUpdate(manual = false)
+
         // Auto-sync XP/level/streak to Firestore ONLY when signed in & friendCode exists
         viewModelScope.launch {
             gamificationFlow
@@ -1445,13 +1629,24 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     private fun detachFriendsListener() {
         friendsObserveJob?.cancel()
         friendsObserveJob = null
+        friendRequestsObserveJob?.cancel()
+        friendRequestsObserveJob = null
         splitBillsObserveJob?.cancel()
         splitBillsObserveJob = null
+        chatSummariesObserveJob?.cancel()
+        chatSummariesObserveJob = null
         chatMessagesObserveJob?.cancel()
         chatMessagesObserveJob = null
+        chatReadObserveJob?.cancel()
+        chatReadObserveJob = null
+        seenIncomingRequestIds.clear()
+        hasLoadedInitialRequests = false
+        lastChatSummaryTimestamps.clear()
+        hasLoadedInitialChatSummaries = false
         _splitBills.value = emptyList()
         _activeChatMessages.value = emptyList()
         _activeChatFriend.value = null
+        _friendLastReadAtMillis.value = null
         _chatError.value = null
     }
 
@@ -1475,6 +1670,96 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                             friends = friends,
                             errorMessage = null
                         )
+                    }
+                }
+        }
+        friendRequestsObserveJob = viewModelScope.launch {
+            socialRepo.observeFriendRequests(uid)
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    _socialState.update {
+                        it.copy(errorMessage = friendlyFirestoreMessage(fsError ?: error))
+                    }
+                }
+                .collect { requests ->
+                    val incoming = requests.filter {
+                        it.toUid == uid && it.status == SocialConstants.REQ_PENDING
+                    }
+                    val sent = requests.filter {
+                        it.fromUid == uid && it.status == SocialConstants.REQ_PENDING
+                    }
+                    val acceptedUids = requests
+                        .filter { it.status == SocialConstants.REQ_ACCEPTED }
+                        .mapNotNull { req ->
+                            when {
+                                req.fromUid == uid -> req.toUid
+                                req.toUid == uid -> req.fromUid
+                                else -> null
+                            }
+                        }
+                        .toSet()
+
+                    if (!hasLoadedInitialRequests) {
+                        seenIncomingRequestIds.addAll(incoming.map { it.requestId })
+                        hasLoadedInitialRequests = true
+                    } else {
+                        incoming.forEach { req ->
+                            if (seenIncomingRequestIds.add(req.requestId)) {
+                                SocialNotificationHelper.showFriendRequestNotification(
+                                    context = container.appContext,
+                                    requestId = req.requestId,
+                                    senderName = req.fromName.ifBlank { req.fromFriendCode },
+                                    bodyText = "${req.fromName.ifBlank { req.fromFriendCode }} mengirim permintaan pertemanan."
+                                )
+                            }
+                        }
+                    }
+
+                    _socialState.update {
+                        it.copy(
+                            incomingRequests = incoming,
+                            sentRequests = sent,
+                            acceptedRequestUids = acceptedUids,
+                            errorMessage = null
+                        )
+                    }
+                }
+        }
+        chatSummariesObserveJob = viewModelScope.launch {
+            chatSplitRepo.observeChatSummaries(uid)
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                }
+                .collect { summaries ->
+                    if (!hasLoadedInitialChatSummaries) {
+                        summaries.forEach { lastChatSummaryTimestamps[it.chatId] = it.updatedAtMillis }
+                        hasLoadedInitialChatSummaries = true
+                    } else {
+                        val activeFriendUid = _activeChatFriend.value?.friendUid
+                        summaries.forEach { summary ->
+                            val prevTs = lastChatSummaryTimestamps[summary.chatId] ?: 0L
+                            lastChatSummaryTimestamps[summary.chatId] = summary.updatedAtMillis
+                            val isNewIncoming = summary.updatedAtMillis > prevTs &&
+                                summary.lastSenderUid.isNotBlank() &&
+                                summary.lastSenderUid != uid
+                            val isOpenRightNow = activeFriendUid != null && summary.lastSenderUid == activeFriendUid
+                            if (isNewIncoming && !isOpenRightNow) {
+                                val senderName = _socialState.value.friends
+                                    .firstOrNull { it.friendUid == summary.lastSenderUid }
+                                    ?.displayName
+                                    ?.ifBlank { "Teman" }
+                                    ?: "Teman"
+                                SocialNotificationHelper.showChatNotification(
+                                    context = container.appContext,
+                                    friendUid = summary.lastSenderUid,
+                                    senderName = senderName,
+                                    messageText = summary.lastMessageText
+                                )
+                            }
+                        }
                     }
                 }
         }
@@ -1515,6 +1800,30 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun syncFcmToken() {
+        if (!_socialState.value.isSignedIn) return
+        try {
+            FirebaseMessaging.getInstance().token
+                .addOnSuccessListener { token ->
+                    if (!token.isNullOrBlank()) {
+                        SocialNotificationHelper.saveCachedToken(container.appContext, token)
+                        viewModelScope.launch { socialRepo.saveFcmToken(token) }
+                    }
+                }
+                .addOnFailureListener {
+                    val cached = SocialNotificationHelper.getCachedToken(container.appContext)
+                    if (!cached.isNullOrBlank()) {
+                        viewModelScope.launch { socialRepo.saveFcmToken(cached) }
+                    }
+                }
+        } catch (_: Exception) {
+            val cached = SocialNotificationHelper.getCachedToken(container.appContext)
+            if (!cached.isNullOrBlank()) {
+                viewModelScope.launch { socialRepo.saveFcmToken(cached) }
+            }
+        }
+    }
+
     fun onSocialAuthSucceeded() {
         val user = try {
             Firebase.auth.currentUser
@@ -1532,6 +1841,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         }
         attachFriendsListener(user.uid)
         syncSocialProfileAndStats(showToastOnSuccess = true)
+        syncFcmToken()
     }
 
     fun onSocialSignedOut() {
@@ -1544,6 +1854,13 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun refreshSocialData() = syncSocialProfileAndStats(showToastOnSuccess = true, refreshFriendsToo = true)
+
+    private fun forceSyncSocialStats() {
+        lastSyncedStatsSignature = ""
+        if (_socialState.value.isSignedIn && _socialState.value.friendCode.isNotBlank()) {
+            syncSocialProfileAndStats(showToastOnSuccess = false, refreshFriendsToo = false)
+        }
+    }
 
     private fun syncSocialProfileAndStats(
         showToastOnSuccess: Boolean = false,
@@ -1576,6 +1893,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             if (refreshFriendsToo && _socialState.value.friends.isNotEmpty()) {
                 socialRepo.refreshFriends(_socialState.value.friends)
             }
+            syncFcmToken()
             if (showToastOnSuccess) {
                 _toastMessage.emit("Profil & XP berhasil disinkronkan (${profile.friendCode}).")
             }
@@ -1587,12 +1905,24 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         _socialState.update { it.copy(isSyncing = false) }
     }
 
-    fun addFriendByCode(rawCode: String, onSuccess: () -> Unit = {}) = viewModelScope.launch {
+    fun addFriendByCode(rawCode: String, onSuccess: () -> Unit = {}) =
+        sendFriendRequest(rawCode, onSuccess)
+
+    fun sendFriendRequest(rawQuery: String, onSuccess: () -> Unit = {}) = viewModelScope.launch {
+        val social = _socialState.value
+        if (!social.isSignedIn || social.friendCode.isBlank()) {
+            _toastMessage.emit("Silakan masuk dengan Google terlebih dahulu.")
+            return@launch
+        }
         _socialState.update { it.copy(isAddingFriend = true, errorMessage = null) }
-        val result = socialRepo.addFriendByCode(rawCode)
-        result.onSuccess { friend ->
+        val result = socialRepo.sendFriendRequest(
+            rawQuery = rawQuery,
+            myFriendCode = social.friendCode,
+            myDisplayName = social.displayName.ifBlank { "Pengguna LifeLedger" }
+        )
+        result.onSuccess { req ->
             onSuccess()
-            _toastMessage.emit("Berhasil berteman dengan ${friend.displayName} (${friend.friendCode})!")
+            _toastMessage.emit("Permintaan pertemanan dikirim ke ${req.toName} (${req.toFriendCode})!")
         }.onFailure { err ->
             val msg = err.message?.takeIf { it.isNotBlank() && err !is FirebaseFirestoreException }
                 ?: friendlyFirestoreMessage(err)
@@ -1602,9 +1932,44 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         _socialState.update { it.copy(isAddingFriend = false) }
     }
 
+    fun acceptFriendRequest(request: RemoteFriendRequest) = viewModelScope.launch {
+        val social = _socialState.value
+        if (!social.isSignedIn || social.friendCode.isBlank()) return@launch
+        val snap = uiState.value.gamification
+        val level = GamificationEngine.computeLevelProgress(snap.profile.totalXp).level
+        val weeklyXp = GamificationEngine.computePersonalBest(snap.profile, snap.events).xpThisWeek
+        socialRepo.acceptFriendRequest(
+            request = request,
+            myFriendCode = social.friendCode,
+            myDisplayName = social.displayName.ifBlank { "Pengguna LifeLedger" },
+            myLevel = level,
+            myTotalXp = snap.profile.totalXp,
+            myWeeklyXp = weeklyXp,
+            myStreak = snap.profile.currentAppStreak
+        ).onSuccess {
+            _toastMessage.emit("Sekarang kamu berteman dengan ${request.fromName}! Chat & Split Bill aktif.")
+        }.onFailure { err ->
+            val msg = err.message?.takeIf { it.isNotBlank() && err !is FirebaseFirestoreException }
+                ?: friendlyFirestoreMessage(err)
+            _toastMessage.emit(msg)
+        }
+    }
+
+    fun rejectFriendRequest(request: RemoteFriendRequest) = viewModelScope.launch {
+        socialRepo.rejectFriendRequest(request)
+            .onSuccess { _toastMessage.emit("Permintaan dari ${request.fromName} ditolak.") }
+            .onFailure { _toastMessage.emit(friendlyFirestoreMessage(it)) }
+    }
+
+    fun cancelFriendRequest(request: RemoteFriendRequest) = viewModelScope.launch {
+        socialRepo.cancelFriendRequest(request)
+            .onSuccess { _toastMessage.emit("Permintaan ke ${request.toName} dibatalkan.") }
+            .onFailure { _toastMessage.emit(friendlyFirestoreMessage(it)) }
+    }
+
     fun removeFriend(friendUid: String) = viewModelScope.launch {
         socialRepo.removeFriend(friendUid)
-            .onSuccess { _toastMessage.emit("Teman dihapus dari leaderboard.") }
+            .onSuccess { _toastMessage.emit("Teman dihapus dari daftar pertemanan.") }
             .onFailure { _toastMessage.emit(friendlyFirestoreMessage(it)) }
     }
 
@@ -1630,14 +1995,42 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     // --- Real-Time Chat & Split Bill (Tahap 2) ---
-    fun openChatWithFriend(friend: RemoteFriendEntry) {
+    fun isFriendMutuallyAccepted(friendUid: String): Boolean =
+        friendUid in _socialState.value.acceptedRequestUids
+
+    fun openChatByFriendUid(friendUid: String, fallbackName: String = ""): Boolean {
+        val social = _socialState.value
+        if (!social.isSignedIn || friendUid.isBlank()) return false
+        val matched = social.friends.firstOrNull { it.friendUid == friendUid }
+        val target = matched ?: RemoteFriendEntry(
+            friendUid = friendUid,
+            displayName = fallbackName.ifBlank { "Teman" },
+            status = if (friendUid in social.acceptedRequestUids) SocialConstants.REQ_ACCEPTED else SocialConstants.REQ_PENDING
+        )
+        return openChatWithFriend(target)
+    }
+
+    fun openChatWithFriend(friend: RemoteFriendEntry): Boolean {
         val currentUid = _socialState.value.uid
-        if (currentUid.isBlank()) return
+        if (currentUid.isBlank()) return false
+        if (friend.friendUid !in _socialState.value.acceptedRequestUids) {
+            viewModelScope.launch {
+                _toastMessage.emit("Terima permintaan pertemanan dua arah terlebih dahulu untuk memulai chat.")
+            }
+            return false
+        }
         _activeChatFriend.value = friend
         _activeChatMessages.value = emptyList()
+        _friendLastReadAtMillis.value = null
         _chatError.value = null
         chatMessagesObserveJob?.cancel()
+        chatReadObserveJob?.cancel()
         val chatId = SocialConstants.buildChatId(currentUid, friend.friendUid)
+        viewModelScope.launch { chatSplitRepo.markChatRead(chatId) }
+        chatReadObserveJob = viewModelScope.launch {
+            chatSplitRepo.observeChatLastReadAt(chatId, friend.friendUid)
+                .collect { readAt -> _friendLastReadAtMillis.value = readAt }
+        }
         chatMessagesObserveJob = viewModelScope.launch {
             chatSplitRepo.observeMessages(chatId, currentUid)
                 .catch { error ->
@@ -1650,15 +2043,22 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                 .collect { msgs ->
                     _chatError.value = null
                     _activeChatMessages.value = msgs
+                    if (msgs.any { it.senderUid != currentUid }) {
+                        chatSplitRepo.markChatRead(chatId)
+                    }
                 }
         }
+        return true
     }
 
     fun closeChat() {
         chatMessagesObserveJob?.cancel()
         chatMessagesObserveJob = null
+        chatReadObserveJob?.cancel()
+        chatReadObserveJob = null
         _activeChatFriend.value = null
         _activeChatMessages.value = emptyList()
+        _friendLastReadAtMillis.value = null
         _chatError.value = null
     }
 
@@ -1707,6 +2107,11 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         val uid = social.uid
         if (uid.isBlank()) {
             _toastMessage.emit("Silakan masuk dengan Google terlebih dahulu.")
+            return@launch
+        }
+        val unaccepted = participantsWithShares.keys.filter { it != uid && it !in social.acceptedRequestUids }
+        if (unaccepted.isNotEmpty()) {
+            _toastMessage.emit("Split Bill hanya bisa dibuat bersama teman yang sudah saling menerima permintaan pertemanan.")
             return@launch
         }
         val creatorName = social.displayName.ifBlank { "Pengguna" }

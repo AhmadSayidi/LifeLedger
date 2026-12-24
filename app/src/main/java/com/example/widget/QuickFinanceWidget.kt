@@ -119,7 +119,7 @@ class QuickFinanceWidget : GlanceAppWidget() {
                             Text(
                                 text = "+ Transaksi",
                                 style = TextStyle(
-                                    color = ColorProvider(Color(0xFF065F46)),
+                                    color = ColorProvider(Color(0xFF4C35A3)),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 ),

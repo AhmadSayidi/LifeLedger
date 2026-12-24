@@ -217,7 +217,7 @@ private fun HabitAlarmScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF1F3B31), Color(0xFF11221C), Color(0xFF0A1410))
+                    colors = listOf(Color(0xFF3A296B), Color(0xFF21173F), Color(0xFF130E24))
                 )
             )
             .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -233,7 +233,7 @@ private fun HabitAlarmScreen(
                 Text(
                     text = "ALARM KEBIASAAN",
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color(0xFF9FE3C3)
+                    color = Color(0xFFD8CBFF)
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
@@ -248,13 +248,13 @@ private fun HabitAlarmScreen(
                     modifier = Modifier
                         .size(116.dp)
                         .scale(pulse)
-                        .background(Color(0x339FE3C3), CircleShape),
+                        .background(Color(0x33D8CBFF), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Alarm,
                         contentDescription = "Alarm berbunyi",
-                        tint = Color(0xFF9FE3C3),
+                        tint = Color(0xFFD8CBFF),
                         modifier = Modifier.size(58.dp)
                     )
                 }
@@ -282,8 +282,8 @@ private fun HabitAlarmScreen(
                 Button(
                     onClick = onComplete,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF34D399),
-                        contentColor = Color(0xFF063726)
+                        containerColor = Color(0xFFC9B8FF),
+                        contentColor = Color(0xFF28165A)
                     ),
                     modifier = Modifier
                         .fillMaxWidth()

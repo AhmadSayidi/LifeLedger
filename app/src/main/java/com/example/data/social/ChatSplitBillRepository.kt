@@ -60,6 +60,74 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    fun observeChatLastReadAt(chatId: String, friendUid: String): Flow<Long?> = flow {
+        if (chatId.isBlank() || friendUid.isBlank()) {
+            emit(null)
+            return@flow
+        }
+        emitAll(
+            db.collection("chats")
+                .document(chatId)
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) return@map null
+                    val rawMap = snapshot.get("lastReadAt") as? Map<*, *>
+                    val ts = rawMap?.get(friendUid) as? com.google.firebase.Timestamp
+                    ts?.toDate()?.time
+                }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    emit(null)
+                }
+        )
+    }
+
+    suspend fun markChatRead(chatId: String) {
+        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return
+        if (chatId.isBlank()) return
+        runCatching {
+            db.collection("chats").document(chatId)
+                .update("lastReadAt.$uid", FieldValue.serverTimestamp())
+                .await()
+        }
+    }
+
+    fun observeChatSummaries(uid: String): Flow<List<RemoteChatSummary>> = flow {
+        if (uid.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("chats")
+                .whereArrayContains("participantUids", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        try {
+                            val data = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return@mapNotNull null
+                            @Suppress("UNCHECKED_CAST")
+                            val participants = (data["participantUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                            val updatedTs = data["updatedAt"] as? com.google.firebase.Timestamp
+                            RemoteChatSummary(
+                                chatId = doc.id,
+                                participantUids = participants,
+                                lastMessageText = data["lastMessageText"] as? String ?: "",
+                                lastMessageType = data["lastMessageType"] as? String ?: SocialConstants.MSG_TEXT,
+                                lastSenderUid = data["lastSenderUid"] as? String ?: "",
+                                updatedAtMillis = updatedTs?.toDate()?.time ?: 0L
+                            )
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    emit(emptyList())
+                }
+        )
+    }
+
     fun observeSplitBills(uid: String): Flow<List<RemoteSplitBill>> = flow {
         if (uid.isBlank()) {
             emit(emptyList())
@@ -125,6 +193,7 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
                         "lastMessageText" to previewText,
                         "lastMessageType" to messageType,
                         "lastSenderUid" to uid,
+                        "lastReadAt.$uid" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -135,6 +204,7 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
                         "lastMessageText" to previewText,
                         "lastMessageType" to messageType,
                         "lastSenderUid" to uid,
+                        "lastReadAt" to mapOf(uid to FieldValue.serverTimestamp()),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )

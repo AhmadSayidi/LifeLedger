@@ -38,6 +38,9 @@ import androidx.compose.material.icons.outlined.Summarize
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
@@ -105,7 +108,9 @@ fun HomeScreen(
     onReviewDraft: (NotificationTxDraftEntity) -> Unit,
     onDismissDraft: (NotificationTxDraftEntity) -> Unit,
     onOpenGamification: () -> Unit = {},
+    onOpenDailyChest: () -> Unit = {},
     onDismissFreezeBanner: () -> Unit = {},
+    onExitDemoMode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val privacy = state.prefs.isPrivacyEnabled
@@ -127,7 +132,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 140.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Top Header
@@ -196,6 +201,57 @@ fun HomeScreen(
                 }
             }
 
+            // Mode Demo banner (when exploring sample data without account)
+            if (state.prefs.isDemoMode) {
+                item {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_demo_mode_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Info,
+                                    contentDescription = "Mode Demo aktif",
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Mode Demo Aktif",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                    Text(
+                                        text = "Kamu sedang mencoba data contoh. Data ini tidak terhubung ke akun asli.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = onExitDemoMode,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("home_exit_demo_button")
+                            ) {
+                                Text("Mulai dengan Akun Asli")
+                            }
+                        }
+                    }
+                }
+            }
+
             // Gamification Mini Banner & Auto-Freeze Notice
             item {
                 val gProfile = state.gamification.profile
@@ -209,7 +265,8 @@ fun HomeScreen(
                     )
                     GamificationMiniBanner(
                         state = state,
-                        onClick = onOpenGamification
+                        onClick = onOpenGamification,
+                        onOpenChestClick = onOpenDailyChest
                     )
                 }
             }

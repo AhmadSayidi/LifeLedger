@@ -80,10 +80,11 @@ fun GamificationScreen(
     onPurchaseOrEquip: (RewardShopItem) -> Unit,
     onDismissFreezeBanner: () -> Unit,
     onOpenSocial: () -> Unit = {},
+    initialTab: Int = 0,
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     val today = todayIsoDate()
     val profile = state.gamification.profile
     val events = state.gamification.events
@@ -224,7 +225,7 @@ fun GamificationScreen(
                                 HeroStatPill(Icons.Outlined.Star, "${profile.totalXp} XP", "Total", Modifier.weight(1f), MaterialTheme.colorScheme.primary)
                                 HeroStatPill(Icons.Outlined.MonetizationOn, "${profile.coins}", "Koin", Modifier.weight(1f), Color(0xFFB07D2B))
                                 HeroStatPill(Icons.Outlined.LocalFireDepartment, "${profile.currentAppStreak}h", "Streak", Modifier.weight(1f), Color(0xFFD85A26))
-                                HeroStatPill(Icons.Outlined.AcUnit, "${profile.streakFreezes}/3", "Freeze", Modifier.weight(1f), Color(0xFF1E88E5))
+                                HeroStatPill(Icons.Outlined.AcUnit, "${profile.streakFreezes}/3", "Freeze", Modifier.weight(1f), MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
@@ -426,7 +427,7 @@ private fun DailyChestCard(
                 }
             }
             Text(
-                text = "Progres Streak Freeze gratis: $chestProgress / ${GamificationEngine.CHESTS_FOR_FREE_FREEZE} peti",
+                text = "Progres bonus Peti Harian (XP, Koin & Freeze): $chestProgress / ${GamificationEngine.CHESTS_FOR_FREE_FREEZE} peti",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -512,10 +513,10 @@ private fun RewardShopCard(
         else -> Icons.Outlined.WorkspacePremium
     }
     val iconTint = when (item.id) {
-        "streak_freeze" -> Color(0xFF1E88E5)
+        "streak_freeze" -> MaterialTheme.colorScheme.primary
         "theme_amethyst", "frame_amethyst" -> Color(0xFF8A3FA8)
         "theme_gold", "frame_gold" -> Color(0xFFB07D2B)
-        else -> Color(0xFF2D8A68)
+        else -> Color(0xFF7D66D4)
     }
 
     LedgerCard(contentPadding = PaddingValues(14.dp)) {

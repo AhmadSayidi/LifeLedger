@@ -64,6 +64,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.Surface
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import com.example.BuildConfig
 import com.example.core.model.AccentPalette
 import com.example.core.model.FontScaleOption
 import com.example.core.model.ThemeMode
@@ -91,6 +101,7 @@ fun SettingsScreen(
     onOpenRecurringBills: () -> Unit,
     socialState: SocialUiState = SocialUiState(),
     onOpenSocial: () -> Unit = {},
+    onExitDemoMode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -105,6 +116,9 @@ fun SettingsScreen(
     var showNightTimeDialog by remember { mutableStateOf(false) }
     var nightTimeDraft by remember { mutableStateOf(prefs.nightTxReminderTime) }
     var freshStartStep by remember { mutableStateOf(0) } // 0=none, 1=warn, 2=final confirm
+    var versionTapCount by remember { mutableIntStateOf(0) }
+    var lastVersionTapAt by remember { mutableStateOf(0L) }
+    var showDevDebugDialog by remember { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -145,6 +159,57 @@ fun SettingsScreen(
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali")
                     }
                     Text("Pengaturan", style = MaterialTheme.typography.headlineSmall)
+                }
+            }
+
+            // Mode Demo banner inside Settings
+            if (prefs.isDemoMode) {
+                item {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_demo_mode_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Info,
+                                    contentDescription = "Mode Demo aktif",
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Sedang dalam Mode Demo",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                    Text(
+                                        text = "Keluar dari data contoh untuk masuk dengan akun Google & mulai dari database kosong.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = onExitDemoMode,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_exit_demo_button")
+                            ) {
+                                Text("Keluar dari Mode Demo & Mulai Baru")
+                            }
+                        }
+                    }
                 }
             }
 
@@ -307,6 +372,12 @@ fun SettingsScreen(
                         subtitle = "Tampilkan tab Investasi, rekening Investasi & nilai pasar di Home (data tetap aman saat OFF)",
                         checked = prefs.moduleInvestmentsEnabled,
                         onCheckedChange = { vm.setModuleInvestmentsEnabled(it) }
+                    )
+                    SettingSwitchRow(
+                        title = "Aktifkan Modul Sosial & Momen",
+                        subtitle = "Tampilkan tab Sosial di navigasi bawah untuk chat teman, split bill & momen harian",
+                        checked = prefs.moduleSocialEnabled,
+                        onCheckedChange = { vm.setModuleSocialEnabled(it) }
                     )
                     Spacer(Modifier.height(10.dp))
                     Text("Tanggal Mulai Siklus Bulanan", style = MaterialTheme.typography.titleSmall)
@@ -720,6 +791,38 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            // App Version Footer (tap 7x consecutively to open hidden dev menu ONLY for allowed developer/debug builds)
+            item {
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable {
+                            val now = System.currentTimeMillis()
+                            versionTapCount = if (now - lastVersionTapAt <= 2_500L) versionTapCount + 1 else 1
+                            lastVersionTapAt = now
+                            if (versionTapCount >= 7) {
+                                versionTapCount = 0
+                                if (vm.isDeveloperDebugAllowed()) {
+                                    showDevDebugDialog = true
+                                }
+                            }
+                        }
+                        .padding(vertical = 14.dp, horizontal = 12.dp)
+                        .testTag("settings_version_footer"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "LifeLedger v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
         }
     }
 
@@ -878,6 +981,74 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { freshStartStep = 0 }) { Text("Batal") }
+            }
+        )
+    }
+
+    if (showDevDebugDialog && vm.isDeveloperDebugAllowed()) {
+        val gProfile = state.gamification.profile
+        AlertDialog(
+            onDismissRequest = { showDevDebugDialog = false },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.BugReport,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text("Menu Debug Developer")
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE}) • Khusus developer/pengujian internal.\nXP: ${gProfile.totalXp} • Koin: ${gProfile.coins} • Freeze: ${gProfile.streakFreezes}/3 • Streak: ${gProfile.currentAppStreak}h",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FilledTonalButton(
+                        onClick = { vm.debugAddXp(100L) },
+                        modifier = Modifier.fillMaxWidth().testTag("dev_debug_add_xp_btn")
+                    ) {
+                        Text("+100 XP")
+                    }
+                    FilledTonalButton(
+                        onClick = { vm.debugAddCoins(100L) },
+                        modifier = Modifier.fillMaxWidth().testTag("dev_debug_add_coins_btn")
+                    ) {
+                        Text("+100 Koin")
+                    }
+                    FilledTonalButton(
+                        onClick = { vm.debugAddStreakFreeze() },
+                        modifier = Modifier.fillMaxWidth().testTag("dev_debug_add_freeze_btn")
+                    ) {
+                        Text("+1 Streak Freeze")
+                    }
+                    OutlinedButton(
+                        onClick = { vm.debugResetDailyMissions() },
+                        modifier = Modifier.fillMaxWidth().testTag("dev_debug_reset_missions_btn")
+                    ) {
+                        Text("Reset Misi Harian")
+                    }
+                    OutlinedButton(
+                        onClick = { vm.debugSimulateMissedDay() },
+                        modifier = Modifier.fillMaxWidth().testTag("dev_debug_simulate_missed_day_btn")
+                    ) {
+                        Text("Simulasikan Hari Terlewat")
+                    }
+                    OutlinedButton(
+                        onClick = { vm.checkForAppUpdate(manual = true) },
+                        modifier = Modifier.fillMaxWidth().testTag("dev_debug_check_update_btn")
+                    ) {
+                        Text("Cek Update Manual")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { showDevDebugDialog = false }) { Text("Tutup") }
             }
         )
     }

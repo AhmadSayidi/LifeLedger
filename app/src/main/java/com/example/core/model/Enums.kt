@@ -75,12 +75,13 @@ enum class HabitTargetPeriod(val label: String, val unitLabel: String) {
 }
 
 enum class AccentPalette(val label: String, val swatchHex: Long) {
-    EMERALD("Hijau Emerald", 0xFF3D6B57),
+    SALO_PURPLE("Salo Purple", 0xFF6E56CF),
+    EMERALD("Soft Lavender", 0xFF7D66D4),
     VIOLET("Ungu Violet", 0xFF6B4EA0),
-    OCEAN("Biru Laut", 0xFF28668F),
-    MONOCHROME("Monokrom", 0xFF3F454A),
+    OCEAN("Iris Periwinkle", 0xFF6260B8),
+    MONOCHROME("Plum Abu", 0xFF5D5470),
     AMETHYST("Ametis", 0xFF8A3FA8),
-    GOLD("Emas", 0xFFB07D2B)
+    GOLD("Orchid Gold", 0xFF9F70A8)
 }
 
 enum class FontScaleOption(val label: String, val scaleFactor: Float) {

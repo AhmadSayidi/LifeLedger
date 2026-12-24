@@ -20,7 +20,7 @@ data class AccountEntity(
     val type: AccountType,
     val initialBalance: Long,
     val iconName: String = "wallet",
-    val colorHex: String = "#3D6B57",
+    val colorHex: String = "#6E56CF",
     val isArchived: Boolean = false,
     val sortOrder: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),

@@ -1425,7 +1425,7 @@ private fun HabitForm(vm: LifeLedgerViewModel, onDone: () -> Unit) {
                 name = name,
                 description = desc,
                 iconName = "calm",
-                colorHex = "#3D6B57",
+                colorHex = "#6E56CF",
                 targetPerWeek = if (period == HabitTargetPeriod.WEEKLY) targetCount.coerceIn(1, 7) else 7,
                 targetPeriod = period.name,
                 targetCount = targetCount

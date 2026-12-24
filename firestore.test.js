@@ -111,6 +111,41 @@ test("Chat room & messages: participants allowed, outsider Eve denied, updates i
     })
   );
 
+  // Sending message before friendship is ACCEPTED must fail
+  await assertFails(
+    aliceDb.collection("chats").doc(CHAT_ID).collection("messages").doc("msg_blocked").set({
+      senderUid: ALICE_UID,
+      senderName: "Alice",
+      participantUids: [ALICE_UID, BOB_UID],
+      messageType: "TEXT",
+      text: "Blocked!",
+      createdAt: created,
+    })
+  );
+
+  // Create & accept 2-way friend request
+  await assertSucceeds(
+    aliceDb.collection("friend_requests").doc(CHAT_ID).set({
+      requestId: CHAT_ID,
+      fromUid: ALICE_UID,
+      fromName: "Alice",
+      fromFriendCode: ALICE_CODE,
+      toUid: BOB_UID,
+      toName: "Bob",
+      toFriendCode: BOB_CODE,
+      participantUids: [ALICE_UID, BOB_UID],
+      status: "PENDING",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("friend_requests").doc(CHAT_ID).update({
+      status: "ACCEPTED",
+      updatedAt: nowMinus(5000),
+    })
+  );
+
   // Send text message
   await assertSucceeds(
     aliceDb.collection("chats").doc(CHAT_ID).collection("messages").doc("msg_1").set({
@@ -283,6 +318,41 @@ test("SplitBill: participant status flow works; outsider, self-confirm, and tamp
     aliceDb.collection("splitBills").doc("bill_1").update({
       overallStatus: "OPEN",
       updatedAt: nowMinus(500),
+    })
+  );
+});
+
+test("app_config/latest is read-only public get; list, write, and other docs are denied", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("app_config").doc("latest").set({
+      latestVersionCode: 2,
+      latestVersionName: "1.1",
+      apkDownloadUrl: "https://example.com/lifeledger-1.1.apk",
+      releaseNotes: "Pembaruan tema Salo Purple.",
+      isForceUpdate: false,
+    });
+    await ctx.firestore().collection("app_config").doc("internal").set({
+      secret: true,
+    });
+  });
+
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  await assertSucceeds(unauth.collection("app_config").doc("latest").get());
+  await assertSucceeds(aliceDb.collection("app_config").doc("latest").get());
+  await assertFails(unauth.collection("app_config").doc("internal").get());
+  await assertFails(aliceDb.collection("app_config").doc("internal").get());
+  await assertFails(unauth.collection("app_config").get());
+  await assertFails(aliceDb.collection("app_config").get());
+  await assertFails(
+    aliceDb.collection("app_config").doc("latest").update({
+      latestVersionCode: 99,
+    })
+  );
+  await assertFails(
+    unauth.collection("app_config").doc("latest").set({
+      latestVersionCode: 99,
     })
   );
 });

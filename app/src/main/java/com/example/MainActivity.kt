@@ -3,6 +3,7 @@ package com.example
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,13 +25,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,9 +46,9 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,13 +62,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.model.ThemeMode
 import com.example.core.model.TransactionType
+import com.example.notification.SocialNotificationHelper
 import com.example.ui.activity.ActivityScreen
+import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.FastSwipeableSnackbarHost
+import com.example.ui.components.HomeCoachMarksOverlay
 import com.example.ui.components.QuickAddMode
 import com.example.ui.components.QuickAddSheet
 import com.example.ui.components.TransactionPrefill
@@ -71,7 +82,9 @@ import com.example.ui.finance.FinanceScreen
 import com.example.ui.finance.GoalsBudgetsScreen
 import com.example.ui.finance.MonthlyReportScreen
 import com.example.ui.finance.RecurringBillsScreen
+import com.example.ui.gamification.DailyChestClaimDialog
 import com.example.ui.gamification.GamificationScreen
+import com.example.ui.gamification.RewardShopDialog
 import com.example.ui.home.DailySummarySheet
 import com.example.ui.home.GlobalSearchSheet
 import com.example.ui.home.HomeScreen
@@ -95,7 +108,8 @@ private enum class MainTab(
     HOME("home", "Home", Icons.Filled.Home, Icons.Outlined.Home),
     FINANCE("finance", "Keuangan", Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet),
     ACTIVITY("activity", "Aktivitas", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
-    JOURNAL("journal", "Jurnal", Icons.Filled.Book, Icons.Outlined.Book)
+    JOURNAL("journal", "Jurnal", Icons.Filled.Book, Icons.Outlined.Book),
+    SOCIAL("social", "Sosial", Icons.Filled.Group, Icons.Outlined.Group)
 }
 
 private enum class OverlayRoute {
@@ -114,17 +128,20 @@ private enum class OverlayRoute {
 class MainActivity : ComponentActivity() {
     private val pendingQuickAddExtra = mutableStateOf<String?>(null)
     private val pendingOpenDailySummary = mutableStateOf(false)
+    private val pendingSocialRoute = mutableStateOf<String?>(null)
+    private val pendingSocialFriendUid = mutableStateOf<String?>(null)
+    private val pendingSocialFriendName = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        pendingQuickAddExtra.value = intent?.getStringExtra(EXTRA_QUICK_ADD_MODE)
-        pendingOpenDailySummary.value = intent?.getBooleanExtra(EXTRA_OPEN_DAILY_SUMMARY, false) == true
+        consumeIntentExtras(intent)
         val container = (application as LifeLedgerApp).container
 
         setContent {
             val vm: LifeLedgerViewModel = viewModel(factory = LifeLedgerViewModel.factory(container))
             val state by vm.uiState.collectAsStateWithLifecycle()
+            val socialState by vm.socialState.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val isDark = when (state.prefs.themeMode) {
                 ThemeMode.SYSTEM -> systemDark
@@ -140,7 +157,7 @@ class MainActivity : ComponentActivity() {
                 val requiresLock = state.isLoaded &&
                     state.prefs.isAppLockEnabled &&
                     state.prefs.pinHash.isNotBlank()
-                val requiresOnboarding = state.isLoaded && !state.prefs.onboardingCompleted
+                val requiresOnboarding = state.isLoaded && !state.prefs.hasCompletedOnboarding
                 var isUnlocked by rememberSaveable { mutableStateOf(false) }
 
                 when {
@@ -158,8 +175,11 @@ class MainActivity : ComponentActivity() {
                             containerColor = MaterialTheme.colorScheme.background
                         ) { innerPadding ->
                             com.example.ui.onboarding.OnboardingScreen(
-                                onComplete = { pulsaOn, investOn, loadTemplates ->
-                                    vm.completeOnboarding(pulsaOn, investOn, loadTemplates)
+                                isAlreadySignedIn = socialState.isSignedIn,
+                                onGoogleAuthSucceeded = { vm.onSocialAuthSucceeded() },
+                                onStartDemoMode = { vm.startDemoMode() },
+                                onCompleteCleanSetup = { pulsaOn, investOn, socialOn, loadEmptyCategories ->
+                                    vm.completeOnboarding(pulsaOn, investOn, socialOn, loadEmptyCategories)
                                 },
                                 modifier = Modifier.padding(innerPadding)
                             )
@@ -172,7 +192,15 @@ class MainActivity : ComponentActivity() {
                             pendingQuickAddExtra = pendingQuickAddExtra.value,
                             onConsumeQuickAddExtra = { pendingQuickAddExtra.value = null },
                             pendingOpenDailySummary = pendingOpenDailySummary.value,
-                            onConsumeOpenDailySummary = { pendingOpenDailySummary.value = false }
+                            onConsumeOpenDailySummary = { pendingOpenDailySummary.value = false },
+                            pendingSocialRoute = pendingSocialRoute.value,
+                            pendingSocialFriendUid = pendingSocialFriendUid.value,
+                            pendingSocialFriendName = pendingSocialFriendName.value,
+                            onConsumeSocialDeepLink = {
+                                pendingSocialRoute.value = null
+                                pendingSocialFriendUid.value = null
+                                pendingSocialFriendName.value = null
+                            }
                         )
                     }
                 }
@@ -183,17 +211,30 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        consumeIntentExtras(intent)
+    }
+
+    private fun consumeIntentExtras(intent: Intent?) {
+        intent ?: return
         intent.getStringExtra(EXTRA_QUICK_ADD_MODE)?.let {
             pendingQuickAddExtra.value = it
         }
         if (intent.getBooleanExtra(EXTRA_OPEN_DAILY_SUMMARY, false)) {
             pendingOpenDailySummary.value = true
         }
+        intent.getStringExtra(EXTRA_OPEN_SOCIAL_ROUTE)?.let { route ->
+            pendingSocialRoute.value = route
+            pendingSocialFriendUid.value = intent.getStringExtra(EXTRA_FRIEND_UID)
+            pendingSocialFriendName.value = intent.getStringExtra(EXTRA_FRIEND_NAME)
+        }
     }
 
     companion object {
         const val EXTRA_QUICK_ADD_MODE = "com.example.lifeledger.EXTRA_QUICK_ADD_MODE"
         const val EXTRA_OPEN_DAILY_SUMMARY = "com.example.lifeledger.EXTRA_OPEN_DAILY_SUMMARY"
+        const val EXTRA_OPEN_SOCIAL_ROUTE = "com.example.lifeledger.EXTRA_OPEN_SOCIAL_ROUTE"
+        const val EXTRA_FRIEND_UID = "com.example.lifeledger.EXTRA_FRIEND_UID"
+        const val EXTRA_FRIEND_NAME = "com.example.lifeledger.EXTRA_FRIEND_NAME"
     }
 }
 
@@ -204,7 +245,11 @@ private fun LifeLedgerRootScaffold(
     pendingQuickAddExtra: String?,
     onConsumeQuickAddExtra: () -> Unit,
     pendingOpenDailySummary: Boolean,
-    onConsumeOpenDailySummary: () -> Unit
+    onConsumeOpenDailySummary: () -> Unit,
+    pendingSocialRoute: String?,
+    pendingSocialFriendUid: String?,
+    pendingSocialFriendName: String?,
+    onConsumeSocialDeepLink: () -> Unit
 ) {
     val context = LocalContext.current
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -212,20 +257,34 @@ private fun LifeLedgerRootScaffold(
     val splitBills by vm.splitBills.collectAsStateWithLifecycle()
     val activeChatFriend by vm.activeChatFriend.collectAsStateWithLifecycle()
     val activeChatMessages by vm.activeChatMessages.collectAsStateWithLifecycle()
+    val friendLastReadAtMillis by vm.friendLastReadAtMillis.collectAsStateWithLifecycle()
     val chatError by vm.chatError.collectAsStateWithLifecycle()
     val pulsaImportReport by vm.pulsaImportReport.collectAsStateWithLifecycle()
     val showPulsaPriceReview by vm.showPulsaPriceReview.collectAsStateWithLifecycle()
+    val chestClaimResult by vm.chestClaimResult.collectAsStateWithLifecycle()
+    val availableUpdate by vm.availableUpdate.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var currentTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
+    val visibleTabs = remember(state.prefs.moduleSocialEnabled) {
+        MainTab.entries.filter { it != MainTab.SOCIAL || state.prefs.moduleSocialEnabled }
+    }
+    LaunchedEffect(state.prefs.moduleSocialEnabled) {
+        if (!state.prefs.moduleSocialEnabled && currentTab == MainTab.SOCIAL) {
+            currentTab = MainTab.HOME
+        }
+    }
     var financeSubTab by rememberSaveable { mutableIntStateOf(0) }
     var activitySubTab by rememberSaveable { mutableIntStateOf(0) }
     var socialInitialTab by rememberSaveable { mutableIntStateOf(0) }
+    var gamificationInitialTab by rememberSaveable { mutableIntStateOf(0) }
     var overlay by rememberSaveable { mutableStateOf(OverlayRoute.NONE) }
     var showGlobalSearch by remember { mutableStateOf(false) }
     var showDailySummary by remember { mutableStateOf(false) }
     var showVoiceInput by remember { mutableStateOf(false) }
     var showChatSplitBillDialog by remember { mutableStateOf(false) }
+    var showRewardShopDialog by remember { mutableStateOf(false) }
+    var showExitDemoConfirm by remember { mutableStateOf(false) }
     var transactionPrefill by remember { mutableStateOf<TransactionPrefill?>(null) }
     var unlockedModules by remember { mutableStateOf(setOf<String>()) }
     var quickAddMode by remember { mutableStateOf<QuickAddMode?>(null) }
@@ -266,17 +325,122 @@ private fun LifeLedgerRootScaffold(
         }
     }
 
+    LaunchedEffect(pendingSocialRoute, pendingSocialFriendUid, socialState.isSignedIn, socialState.acceptedRequestUids) {
+        when (pendingSocialRoute) {
+            SocialNotificationHelper.ROUTE_FRIEND_REQUESTS -> {
+                socialInitialTab = 1
+                if (state.prefs.moduleSocialEnabled) {
+                    overlay = OverlayRoute.NONE
+                    currentTab = MainTab.SOCIAL
+                } else {
+                    overlay = OverlayRoute.SOCIAL
+                }
+                onConsumeSocialDeepLink()
+            }
+            SocialNotificationHelper.ROUTE_CHAT -> {
+                val targetUid = pendingSocialFriendUid.orEmpty()
+                if (!socialState.isSignedIn) {
+                    socialInitialTab = 1
+                    overlay = OverlayRoute.SOCIAL
+                    onConsumeSocialDeepLink()
+                } else if (targetUid.isNotBlank() && targetUid in socialState.acceptedRequestUids) {
+                    val opened = vm.openChatByFriendUid(targetUid, pendingSocialFriendName.orEmpty())
+                    if (opened) {
+                        overlay = OverlayRoute.CHAT_ROOM
+                    }
+                    onConsumeSocialDeepLink()
+                } else if (targetUid.isNotBlank() && socialState.friends.isNotEmpty()) {
+                    // Fallback to Friends tab if friend isn't mutually accepted yet
+                    socialInitialTab = 1
+                    if (state.prefs.moduleSocialEnabled) {
+                        overlay = OverlayRoute.NONE
+                        currentTab = MainTab.SOCIAL
+                    } else {
+                        overlay = OverlayRoute.SOCIAL
+                    }
+                    onConsumeSocialDeepLink()
+                }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         vm.toastMessage.collect { message ->
             snackbarHostState.showSnackbar(message)
         }
     }
 
+    // Global modal dialogs (work across overlays and main tabs)
+    availableUpdate?.let { updateInfo ->
+        AppUpdateDialog(
+            info = updateInfo,
+            onDownloadClick = { url ->
+                val opened = runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                }.isSuccess
+                if (!opened) {
+                    vm.showInfoToast("Tidak dapat membuka tautan update. Periksa URL atau browser.")
+                }
+            },
+            onDismiss = { vm.dismissUpdateDialog() }
+        )
+    }
+
+    chestClaimResult?.let { result ->
+        DailyChestClaimDialog(
+            result = result,
+            onDismiss = { vm.dismissChestClaimDialog() }
+        )
+    }
+
+    if (showRewardShopDialog) {
+        RewardShopDialog(
+            coins = state.gamification.profile.coins,
+            streakFreezes = state.gamification.profile.streakFreezes,
+            onBuyFreeze = { vm.buyStreakFreeze() },
+            onOpenFullShop = {
+                gamificationInitialTab = 1
+                overlay = OverlayRoute.GAMIFICATION
+            },
+            onDismiss = { showRewardShopDialog = false }
+        )
+    }
+
+    if (showExitDemoConfirm) {
+        AlertDialog(
+            onDismissRequest = { showExitDemoConfirm = false },
+            title = { Text("Mulai dengan Akun Asli?") },
+            text = {
+                Text("Semua data contoh di Mode Demo akan dihapus bersih, lalu kamu akan diarahkan ke layar masuk akun Google untuk memulai database kosong.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showExitDemoConfirm = false
+                        overlay = OverlayRoute.NONE
+                        vm.exitDemoModeAndStartFresh()
+                    },
+                    modifier = Modifier.testTag("confirm_exit_demo_button")
+                ) {
+                    Text("Ya, Mulai Bersih")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExitDemoConfirm = false }) {
+                    Text("Batal")
+                }
+            }
+        )
+    }
+
     // Secondary overlay screens (Settings & Custom Managers)
     when (overlay) {
         OverlayRoute.SETTINGS -> {
             Scaffold(
-                snackbarHost = { SnackbarHost(snackbarHostState) },
+                snackbarHost = { FastSwipeableSnackbarHost(snackbarHostState) },
                 contentWindowInsets = WindowInsets.safeDrawing
             ) { innerPadding ->
                 SettingsScreen(
@@ -289,6 +453,7 @@ private fun LifeLedgerRootScaffold(
                     onOpenRecurringBills = { overlay = OverlayRoute.RECURRING_BILLS },
                     socialState = socialState,
                     onOpenSocial = { overlay = OverlayRoute.SOCIAL },
+                    onExitDemoMode = { showExitDemoConfirm = true },
                     modifier = Modifier.padding(innerPadding)
                 )
             }
@@ -351,7 +516,11 @@ private fun LifeLedgerRootScaffold(
                 onPurchaseOrEquip = { vm.purchaseOrEquipReward(it) },
                 onDismissFreezeBanner = { vm.dismissFreezeBanner() },
                 onOpenSocial = { overlay = OverlayRoute.SOCIAL },
-                onBack = { overlay = OverlayRoute.NONE }
+                initialTab = gamificationInitialTab,
+                onBack = {
+                    gamificationInitialTab = 0
+                    overlay = OverlayRoute.NONE
+                }
             )
             return
         }
@@ -365,12 +534,18 @@ private fun LifeLedgerRootScaffold(
                 onAuthSucceeded = { vm.onSocialAuthSucceeded() },
                 onSignedOut = { vm.onSocialSignedOut() },
                 onAddFriendByCode = { code, onDone -> vm.addFriendByCode(code, onDone) },
+                onSendFriendRequest = { query, onDone -> vm.sendFriendRequest(query, onDone) },
+                onAcceptFriendRequest = { req -> vm.acceptFriendRequest(req) },
+                onRejectFriendRequest = { req -> vm.rejectFriendRequest(req) },
+                onCancelFriendRequest = { req -> vm.cancelFriendRequest(req) },
+                onSyncFcmToken = { vm.syncFcmToken() },
                 onRemoveFriend = { uid -> vm.removeFriend(uid) },
                 onRefreshSocial = { vm.refreshSocialData() },
                 onUpdateDisplayName = { name -> vm.updateSocialDisplayName(name) },
                 onOpenChatWithFriend = { friend ->
-                    vm.openChatWithFriend(friend)
-                    overlay = OverlayRoute.CHAT_ROOM
+                    if (vm.openChatWithFriend(friend)) {
+                        overlay = OverlayRoute.CHAT_ROOM
+                    }
                 },
                 onCreateSplitBill = { title, subtotal, tax, method, participants, onDone ->
                     vm.createSplitBill(title, subtotal, tax, method, participants, originFriendUid = null, onSuccess = onDone)
@@ -397,6 +572,7 @@ private fun LifeLedgerRootScaffold(
                 friend = friend,
                 messages = activeChatMessages,
                 errorMessage = chatError,
+                friendLastReadAtMillis = friendLastReadAtMillis,
                 snackbarHostState = snackbarHostState,
                 onSendText = { msg -> vm.sendChatText(friend.friendUid, msg) },
                 onShareMood = { level, label, note -> vm.shareMoodInChat(friend.friendUid, level, label, note) },
@@ -416,7 +592,7 @@ private fun LifeLedgerRootScaffold(
                 CreateSplitBillDialog(
                     currentUid = socialState.uid,
                     currentDisplayName = socialState.displayName.ifBlank { "Kamu" },
-                    friends = socialState.friends,
+                    friends = socialState.friends.filter { it.friendUid in socialState.acceptedRequestUids },
                     preselectedFriendUid = friend.friendUid,
                     onSubmit = { title, subtotal, tax, method, participants ->
                         vm.createSplitBill(
@@ -441,7 +617,7 @@ private fun LifeLedgerRootScaffold(
         val useRail = maxWidth >= 600.dp
 
         Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+            snackbarHost = { FastSwipeableSnackbarHost(snackbarHostState) },
             contentWindowInsets = WindowInsets.safeDrawing,
             containerColor = MaterialTheme.colorScheme.background,
             floatingActionButton = {
@@ -485,7 +661,7 @@ private fun LifeLedgerRootScaffold(
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
                     ) {
-                        MainTab.entries.forEach { tab ->
+                        visibleTabs.forEach { tab ->
                             val selected = currentTab == tab
                             NavigationBarItem(
                                 selected = selected,
@@ -497,7 +673,15 @@ private fun LifeLedgerRootScaffold(
                                         contentDescription = tab.label
                                     )
                                 },
-                                label = { Text(tab.label, maxLines = 1) },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                     selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -519,7 +703,7 @@ private fun LifeLedgerRootScaffold(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
                     ) {
                         Spacer(Modifier.weight(1f))
-                        MainTab.entries.forEach { tab ->
+                        visibleTabs.forEach { tab ->
                             val selected = currentTab == tab
                             NavigationRailItem(
                                 selected = selected,
@@ -578,8 +762,13 @@ private fun LifeLedgerRootScaffold(
                                 vm.markNotificationDraftSaved(draft.id)
                             },
                             onDismissDraft = { draft -> vm.dismissNotificationDraft(draft.id) },
-                            onOpenGamification = { overlay = OverlayRoute.GAMIFICATION },
-                            onDismissFreezeBanner = { vm.dismissFreezeBanner() }
+                            onOpenGamification = {
+                                gamificationInitialTab = 0
+                                overlay = OverlayRoute.GAMIFICATION
+                            },
+                            onOpenDailyChest = { vm.openDailyChest() },
+                            onDismissFreezeBanner = { vm.dismissFreezeBanner() },
+                            onExitDemoMode = { showExitDemoConfirm = true }
                         )
                         MainTab.FINANCE -> FinanceScreen(
                             state = state,
@@ -670,14 +859,17 @@ private fun LifeLedgerRootScaffold(
                                 vm.updateHabitTarget(id, name, desc, period, count)
                             },
                             onToggleFreezeForDate = { id, date -> vm.toggleFreezeForDate(id, date) },
-                            onAddFreezeToken = { id -> vm.addFreezeToken(id) },
+                            onOpenRewardShopDialog = { showRewardShopDialog = true },
                             onSaveHabitAlarm = { habit, timeHm, enabled, daysCsv, sound, vibrate ->
                                 vm.saveHabitAlarm(habit, timeHm, enabled, daysCsv, sound, vibrate)
                             },
                             onMarkVacationLeave = { isoDate, reason -> vm.markDayAsVacationLeave(isoDate, reason) },
                             onDeleteHabit = { vm.deleteHabit(it) },
                             onDismissTip = { vm.markTooltipSeen("ACTIVITY") },
-                            onOpenGamification = { overlay = OverlayRoute.GAMIFICATION },
+                            onOpenGamification = {
+                                gamificationInitialTab = 0
+                                overlay = OverlayRoute.GAMIFICATION
+                            },
                             onOpenDailyChest = { vm.openDailyChest() },
                             onDismissFreezeBanner = { vm.dismissFreezeBanner() }
                         )
@@ -710,9 +902,62 @@ private fun LifeLedgerRootScaffold(
                                 )
                             }
                         }
+                        MainTab.SOCIAL -> {
+                            SocialScreen(
+                                state = state,
+                                socialState = socialState,
+                                snackbarHostState = snackbarHostState,
+                                initialTab = socialInitialTab,
+                                splitBills = splitBills,
+                                onAuthSucceeded = { vm.onSocialAuthSucceeded() },
+                                onSignedOut = { vm.onSocialSignedOut() },
+                                onAddFriendByCode = { code, onDone -> vm.addFriendByCode(code, onDone) },
+                                onSendFriendRequest = { query, onDone -> vm.sendFriendRequest(query, onDone) },
+                                onAcceptFriendRequest = { req -> vm.acceptFriendRequest(req) },
+                                onRejectFriendRequest = { req -> vm.rejectFriendRequest(req) },
+                                onCancelFriendRequest = { req -> vm.cancelFriendRequest(req) },
+                                onSyncFcmToken = { vm.syncFcmToken() },
+                                onRemoveFriend = { uid -> vm.removeFriend(uid) },
+                                onRefreshSocial = { vm.refreshSocialData() },
+                                onUpdateDisplayName = { name -> vm.updateSocialDisplayName(name) },
+                                onOpenChatWithFriend = { friend ->
+                                    if (vm.openChatWithFriend(friend)) {
+                                        overlay = OverlayRoute.CHAT_ROOM
+                                    }
+                                },
+                                onCreateSplitBill = { title, subtotal, tax, method, participants, onDone ->
+                                    vm.createSplitBill(title, subtotal, tax, method, participants, originFriendUid = null, onSuccess = onDone)
+                                },
+                                onMarkSplitBillWaitingPaid = { bill -> vm.markSplitBillWaitingPaid(bill) },
+                                onConfirmSplitBillPaid = { bill, pUid, accId -> vm.confirmSplitBillPaid(bill, pUid, accId) },
+                                onShowToast = { msg -> vm.showInfoToast(msg) },
+                                onBack = { currentTab = MainTab.HOME },
+                                embeddedInTab = true
+                            )
+                        }
                     }
                 }
             }
+        }
+
+        val shouldShowHomeCoachMarks = state.isLoaded &&
+            currentTab == MainTab.HOME &&
+            overlay == OverlayRoute.NONE &&
+            !state.prefs.isDemoMode &&
+            !state.prefs.homeCoachMarksSeen &&
+            quickAddMode == null &&
+            editingTransaction == null &&
+            transactionPrefill == null &&
+            !showGlobalSearch &&
+            !showDailySummary &&
+            !showVoiceInput &&
+            availableUpdate == null
+
+        if (shouldShowHomeCoachMarks) {
+            HomeCoachMarksOverlay(
+                showSocialStep = state.prefs.moduleSocialEnabled,
+                onFinish = { vm.markHomeCoachMarksSeen() }
+            )
         }
     }
 

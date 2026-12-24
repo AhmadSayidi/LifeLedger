@@ -58,7 +58,7 @@ data class HabitEntity(
     val name: String,
     val description: String = "",
     val iconName: String = "calm",
-    val colorHex: String = "#3D6B57",
+    val colorHex: String = "#6E56CF",
     val targetPerWeek: Int = 7,
     val targetPeriod: String = "DAILY", // DAILY, WEEKLY, MONTHLY
     val targetCount: Int = 1,

@@ -219,7 +219,7 @@ fun ManageAccountsScreen(
         }
         var balanceText by remember(editing) { mutableStateOf((editing?.initialBalance ?: 0L).toString()) }
         var iconKey by remember(editing) { mutableStateOf(editing?.iconName ?: "wallet") }
-        var colorHex by remember(editing) { mutableStateOf(editing?.colorHex ?: "#3D6B57") }
+        var colorHex by remember(editing) { mutableStateOf(editing?.colorHex ?: "#6E56CF") }
 
         AlertDialog(
             onDismissRequest = { showDialog = false },

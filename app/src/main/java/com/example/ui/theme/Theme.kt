@@ -28,89 +28,89 @@ data class SemanticLedgerColors(
 )
 
 private val LightSemanticColors = SemanticLedgerColors(
-    income = SagePrimaryLight,
-    incomeContainer = SagePrimaryContainerLight,
-    expense = SageErrorLight,
-    expenseContainer = SageErrorContainerLight,
-    transfer = TransferBlueLight,
-    transferContainer = TransferBlueContainerLight,
-    business = SageTertiaryLight,
-    businessContainer = SageTertiaryContainerLight
+    income = IncomeSoftLight,
+    incomeContainer = IncomeSoftContainerLight,
+    expense = SaloErrorLight,
+    expenseContainer = SaloErrorContainerLight,
+    transfer = TransferIndigoLight,
+    transferContainer = TransferIndigoContainerLight,
+    business = SaloTertiaryLight,
+    businessContainer = SaloTertiaryContainerLight
 )
 
 private val DarkSemanticColors = SemanticLedgerColors(
-    income = SagePrimaryDark,
-    incomeContainer = SagePrimaryContainerDark,
-    expense = SageErrorDark,
-    expenseContainer = SageErrorContainerDark,
-    transfer = TransferBlueDark,
-    transferContainer = TransferBlueContainerDark,
-    business = SageTertiaryDark,
-    businessContainer = SageTertiaryContainerDark
+    income = IncomeSoftDark,
+    incomeContainer = IncomeSoftContainerDark,
+    expense = SaloErrorDark,
+    expenseContainer = SaloErrorContainerDark,
+    transfer = TransferIndigoDark,
+    transferContainer = TransferIndigoContainerDark,
+    business = SaloTertiaryDark,
+    businessContainer = SaloTertiaryContainerDark
 )
 
 val LocalSemanticColors = staticCompositionLocalOf { LightSemanticColors }
 
 private val DarkColorScheme = darkColorScheme(
-    primary = SagePrimaryDark,
-    onPrimary = SageOnPrimaryDark,
-    primaryContainer = SagePrimaryContainerDark,
-    onPrimaryContainer = SageOnPrimaryContainerDark,
-    secondary = SageSecondaryDark,
-    onSecondary = SageOnSecondaryDark,
-    secondaryContainer = SageSecondaryContainerDark,
-    onSecondaryContainer = SageOnSecondaryContainerDark,
-    tertiary = SageTertiaryDark,
-    onTertiary = SageOnTertiaryDark,
-    tertiaryContainer = SageTertiaryContainerDark,
-    onTertiaryContainer = SageOnTertiaryContainerDark,
-    background = SageBackgroundDark,
-    onBackground = SageOnBackgroundDark,
-    surface = SageSurfaceDark,
-    onSurface = SageOnSurfaceDark,
-    surfaceVariant = SageSurfaceContainerDark,
-    onSurfaceVariant = SageOnSurfaceVariantDark,
-    surfaceContainerLowest = SageSurfaceContainerLowestDark,
-    surfaceContainerLow = SageSurfaceContainerLowDark,
-    surfaceContainer = SageSurfaceContainerDark,
-    surfaceContainerHigh = SageSurfaceContainerHighDark,
-    outline = SageOutlineDark,
-    outlineVariant = SageOutlineVariantDark,
-    error = SageErrorDark,
-    onError = SageOnErrorDark,
-    errorContainer = SageErrorContainerDark,
-    onErrorContainer = SageOnErrorContainerDark
+    primary = SaloPrimaryDark,
+    onPrimary = SaloOnPrimaryDark,
+    primaryContainer = SaloPrimaryContainerDark,
+    onPrimaryContainer = SaloOnPrimaryContainerDark,
+    secondary = SaloSecondaryDark,
+    onSecondary = SaloOnSecondaryDark,
+    secondaryContainer = SaloSecondaryContainerDark,
+    onSecondaryContainer = SaloOnSecondaryContainerDark,
+    tertiary = SaloTertiaryDark,
+    onTertiary = SaloOnTertiaryDark,
+    tertiaryContainer = SaloTertiaryContainerDark,
+    onTertiaryContainer = SaloOnTertiaryContainerDark,
+    background = SaloBackgroundDark,
+    onBackground = SaloOnBackgroundDark,
+    surface = SaloSurfaceDark,
+    onSurface = SaloOnSurfaceDark,
+    surfaceVariant = SaloSurfaceContainerDark,
+    onSurfaceVariant = SaloOnSurfaceVariantDark,
+    surfaceContainerLowest = SaloSurfaceContainerLowestDark,
+    surfaceContainerLow = SaloSurfaceContainerLowDark,
+    surfaceContainer = SaloSurfaceContainerDark,
+    surfaceContainerHigh = SaloSurfaceContainerHighDark,
+    outline = SaloOutlineDark,
+    outlineVariant = SaloOutlineVariantDark,
+    error = SaloErrorDark,
+    onError = SaloOnErrorDark,
+    errorContainer = SaloErrorContainerDark,
+    onErrorContainer = SaloOnErrorContainerDark
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = SagePrimaryLight,
-    onPrimary = SageOnPrimaryLight,
-    primaryContainer = SagePrimaryContainerLight,
-    onPrimaryContainer = SageOnPrimaryContainerLight,
-    secondary = SageSecondaryLight,
-    onSecondary = SageOnSecondaryLight,
-    secondaryContainer = SageSecondaryContainerLight,
-    onSecondaryContainer = SageOnSecondaryContainerLight,
-    tertiary = SageTertiaryLight,
-    onTertiary = SageOnTertiaryLight,
-    tertiaryContainer = SageTertiaryContainerLight,
-    onTertiaryContainer = SageOnTertiaryContainerLight,
-    background = SageBackgroundLight,
-    onBackground = SageOnBackgroundLight,
-    surface = SageSurfaceLight,
-    onSurface = SageOnSurfaceLight,
-    surfaceVariant = SageSurfaceContainerLight,
-    onSurfaceVariant = SageOnSurfaceVariantLight,
-    surfaceContainerLowest = SageSurfaceContainerLowestLight,
-    surfaceContainerLow = SageSurfaceContainerLowLight,
-    surfaceContainer = SageSurfaceContainerLight,
-    surfaceContainerHigh = SageSurfaceContainerHighLight,
-    outline = SageOutlineLight,
-    outlineVariant = SageOutlineVariantLight,
-    error = SageErrorLight,
-    onError = SageOnErrorLight,
-    errorContainer = SageErrorContainerLight,
-    onErrorContainer = SageOnErrorContainerLight
+    primary = SaloPrimaryLight,
+    onPrimary = SaloOnPrimaryLight,
+    primaryContainer = SaloPrimaryContainerLight,
+    onPrimaryContainer = SaloOnPrimaryContainerLight,
+    secondary = SaloSecondaryLight,
+    onSecondary = SaloOnSecondaryLight,
+    secondaryContainer = SaloSecondaryContainerLight,
+    onSecondaryContainer = SaloOnSecondaryContainerLight,
+    tertiary = SaloTertiaryLight,
+    onTertiary = SaloOnTertiaryLight,
+    tertiaryContainer = SaloTertiaryContainerLight,
+    onTertiaryContainer = SaloOnTertiaryContainerLight,
+    background = SaloBackgroundLight,
+    onBackground = SaloOnBackgroundLight,
+    surface = SaloSurfaceLight,
+    onSurface = SaloOnSurfaceLight,
+    surfaceVariant = SaloSurfaceContainerLight,
+    onSurfaceVariant = SaloOnSurfaceVariantLight,
+    surfaceContainerLowest = SaloSurfaceContainerLowestLight,
+    surfaceContainerLow = SaloSurfaceContainerLowLight,
+    surfaceContainer = SaloSurfaceContainerLight,
+    surfaceContainerHigh = SaloSurfaceContainerHighLight,
+    outline = SaloOutlineLight,
+    outlineVariant = SaloOutlineVariantLight,
+    error = SaloErrorLight,
+    onError = SaloOnErrorLight,
+    errorContainer = SaloErrorContainerLight,
+    onErrorContainer = SaloOnErrorContainerLight
 )
 
 val LifeLedgerShapes = Shapes(
@@ -123,12 +123,13 @@ val LifeLedgerShapes = Shapes(
 @Composable
 fun LifeLedgerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    accentPalette: AccentPalette = AccentPalette.EMERALD,
+    accentPalette: AccentPalette = AccentPalette.SALO_PURPLE,
     fontScale: FontScaleOption = FontScaleOption.NORMAL,
     content: @Composable () -> Unit
 ) {
     val baseScheme = if (darkTheme) DarkColorScheme else LightColorScheme
     val colorScheme = when (accentPalette) {
+        AccentPalette.SALO_PURPLE,
         AccentPalette.EMERALD -> baseScheme
         AccentPalette.VIOLET -> if (darkTheme) {
             baseScheme.copy(
@@ -153,44 +154,44 @@ fun LifeLedgerTheme(
         }
         AccentPalette.OCEAN -> if (darkTheme) {
             baseScheme.copy(
-                primary = Color(0xFF8CC8EE),
-                onPrimary = Color(0xFF00344D),
-                primaryContainer = Color(0xFF0F4A69),
-                onPrimaryContainer = Color(0xFFCFEAFF),
-                secondary = Color(0xFFA9C5D6),
-                secondaryContainer = Color(0xFF243642),
-                onSecondaryContainer = Color(0xFFD7E8F3)
+                primary = Color(0xFFB8B6FF),
+                onPrimary = Color(0xFF201D6E),
+                primaryContainer = Color(0xFF343182),
+                onPrimaryContainer = Color(0xFFE6E5FF),
+                secondary = Color(0xFFC0BFE0),
+                secondaryContainer = Color(0xFF2A2948),
+                onSecondaryContainer = Color(0xFFE4E3F6)
             )
         } else {
             baseScheme.copy(
-                primary = Color(0xFF28668F),
+                primary = Color(0xFF6260B8),
                 onPrimary = Color.White,
-                primaryContainer = Color(0xFFD8ECF8),
-                onPrimaryContainer = Color(0xFF0B2E46),
-                secondary = Color(0xFF4F6778),
-                secondaryContainer = Color(0xFFE3EDF3),
-                onSecondaryContainer = Color(0xFF152836)
+                primaryContainer = Color(0xFFE8E7FA),
+                onPrimaryContainer = Color(0xFF1D1B54),
+                secondary = Color(0xFF5D5B80),
+                secondaryContainer = Color(0xFFECEBF5),
+                onSecondaryContainer = Color(0xFF1F1E38)
             )
         }
         AccentPalette.MONOCHROME -> if (darkTheme) {
             baseScheme.copy(
-                primary = Color(0xFFD5D9DC),
-                onPrimary = Color(0xFF1E2225),
-                primaryContainer = Color(0xFF363C40),
-                onPrimaryContainer = Color(0xFFECEFF1),
-                secondary = Color(0xFFB8BEC2),
-                secondaryContainer = Color(0xFF2B3033),
-                onSecondaryContainer = Color(0xFFE1E5E8)
+                primary = Color(0xFFD5CEDF),
+                onPrimary = Color(0xFF261F30),
+                primaryContainer = Color(0xFF3B3347),
+                onPrimaryContainer = Color(0xFFEEE9F5),
+                secondary = Color(0xFFBDB5C9),
+                secondaryContainer = Color(0xFF2E2836),
+                onSecondaryContainer = Color(0xFFE5DFED)
             )
         } else {
             baseScheme.copy(
-                primary = Color(0xFF3F454A),
+                primary = Color(0xFF5D5470),
                 onPrimary = Color.White,
-                primaryContainer = Color(0xFFE4E7EA),
-                onPrimaryContainer = Color(0xFF191D20),
-                secondary = Color(0xFF5D6469),
-                secondaryContainer = Color(0xFFECEDEF),
-                onSecondaryContainer = Color(0xFF222629)
+                primaryContainer = Color(0xFFEDE8F5),
+                onPrimaryContainer = Color(0xFF221C2E),
+                secondary = Color(0xFF6F6680),
+                secondaryContainer = Color(0xFFF2EFF7),
+                onSecondaryContainer = Color(0xFF262030)
             )
         }
         AccentPalette.AMETHYST -> if (darkTheme) {
@@ -216,23 +217,23 @@ fun LifeLedgerTheme(
         }
         AccentPalette.GOLD -> if (darkTheme) {
             baseScheme.copy(
-                primary = Color(0xFFF0C674),
-                onPrimary = Color(0xFF422C00),
-                primaryContainer = Color(0xFF5E4100),
-                onPrimaryContainer = Color(0xFFFFE1A6),
-                secondary = Color(0xFFD9C5A0),
-                secondaryContainer = Color(0xFF3D3422),
-                onSecondaryContainer = Color(0xFFF3E6CC)
+                primary = Color(0xFFE8C19B),
+                onPrimary = Color(0xFF4A2810),
+                primaryContainer = Color(0xFF5E3920),
+                onPrimaryContainer = Color(0xFFFCE8D5),
+                secondary = Color(0xFFD9C0CE),
+                secondaryContainer = Color(0xFF3D2E38),
+                onSecondaryContainer = Color(0xFFF3E4ED)
             )
         } else {
             baseScheme.copy(
-                primary = Color(0xFFB07D2B),
+                primary = Color(0xFF9F70A8),
                 onPrimary = Color.White,
-                primaryContainer = Color(0xFFFBE9C6),
-                onPrimaryContainer = Color(0xFF3B2600),
-                secondary = Color(0xFF766242),
-                secondaryContainer = Color(0xFFF4ECDE),
-                onSecondaryContainer = Color(0xFF2B200E)
+                primaryContainer = Color(0xFFF6E8F8),
+                onPrimaryContainer = Color(0xFF38163F),
+                secondary = Color(0xFF7A5D80),
+                secondaryContainer = Color(0xFFF3EBF5),
+                onSecondaryContainer = Color(0xFF2C1930)
             )
         }
     }

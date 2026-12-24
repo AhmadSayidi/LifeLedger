@@ -28,6 +28,27 @@ import com.example.data.local.entity.TransactionEntity
 
 class DatabaseSeeder(private val db: AppDatabase) {
 
+    suspend fun seedDefaultCategoriesOnly() {
+        db.withTransaction {
+            val existing = db.categoryDao().getAllCategoriesOnce()
+            if (existing.isNotEmpty()) return@withTransaction
+            db.categoryDao().insertAll(
+                listOf(
+                    CategoryEntity(name = "Gaji", kind = CategoryKind.PEMASUKAN, iconName = "salary", colorHex = "#6E56CF", isDefault = true),
+                    CategoryEntity(name = "Bonus & Freelance", kind = CategoryKind.PEMASUKAN, iconName = "gift", colorHex = "#8E72E3", isDefault = true),
+                    CategoryEntity(name = "Penjualan Pulsa", kind = CategoryKind.PEMASUKAN, iconName = "phone", colorHex = "#A25F96", isDefault = true),
+                    CategoryEntity(name = "Makan & Kopi", kind = CategoryKind.PENGELUARAN, iconName = "food", colorHex = "#BE4B65", isDefault = true),
+                    CategoryEntity(name = "Transportasi", kind = CategoryKind.PENGELUARAN, iconName = "car", colorHex = "#6260B8", isDefault = true),
+                    CategoryEntity(name = "Tagihan & Utilitas", kind = CategoryKind.PENGELUARAN, iconName = "bolt", colorHex = "#6C6382", isDefault = true),
+                    CategoryEntity(name = "Belanja Harian", kind = CategoryKind.PENGELUARAN, iconName = "shop", colorHex = "#9F70A8", isDefault = true),
+                    CategoryEntity(name = "Reksadana & Emas", kind = CategoryKind.INVESTASI, iconName = "trending", colorHex = "#6E56CF", isDefault = true)
+                )
+            )
+        }
+    }
+
+    suspend fun seedDemoData() = seedIfEmpty()
+
     suspend fun seedIfEmpty() {
         if (db.accountDao().count() > 0) return
 
@@ -50,7 +71,7 @@ class DatabaseSeeder(private val db: AppDatabase) {
                         type = AccountType.PRIBADI,
                         initialBalance = 4_250_000L,
                         iconName = "bank",
-                        colorHex = "#3D6B57",
+                        colorHex = "#6E56CF",
                         sortOrder = 0
                     ),
                     AccountEntity(
@@ -74,7 +95,7 @@ class DatabaseSeeder(private val db: AppDatabase) {
                         type = AccountType.BISNIS,
                         initialBalance = 720_000L,
                         iconName = "store",
-                        colorHex = "#3B6D8C",
+                        colorHex = "#8E72E3",
                         sortOrder = 3
                     ),
                     AccountEntity(
@@ -96,14 +117,14 @@ class DatabaseSeeder(private val db: AppDatabase) {
             // 2. Kategori default & custom
             val catIds = db.categoryDao().insertAll(
                 listOf(
-                    CategoryEntity(name = "Gaji", kind = CategoryKind.PEMASUKAN, iconName = "salary", colorHex = "#3D6B57", isDefault = true),
-                    CategoryEntity(name = "Bonus & Freelance", kind = CategoryKind.PEMASUKAN, iconName = "gift", colorHex = "#4A7A76", isDefault = true),
+                    CategoryEntity(name = "Gaji", kind = CategoryKind.PEMASUKAN, iconName = "salary", colorHex = "#6E56CF", isDefault = true),
+                    CategoryEntity(name = "Bonus & Freelance", kind = CategoryKind.PEMASUKAN, iconName = "gift", colorHex = "#7B61DA", isDefault = true),
                     CategoryEntity(name = "Penjualan Pulsa", kind = CategoryKind.PEMASUKAN, iconName = "phone", colorHex = "#9B7438", isDefault = true),
-                    CategoryEntity(name = "Makan & Kopi", kind = CategoryKind.PENGELUARAN, iconName = "food", colorHex = "#B34B3E", isDefault = true),
-                    CategoryEntity(name = "Transportasi", kind = CategoryKind.PENGELUARAN, iconName = "car", colorHex = "#3B6D8C", isDefault = true),
+                    CategoryEntity(name = "Makan & Kopi", kind = CategoryKind.PENGELUARAN, iconName = "food", colorHex = "#C24F68", isDefault = true),
+                    CategoryEntity(name = "Transportasi", kind = CategoryKind.PENGELUARAN, iconName = "car", colorHex = "#8E72E3", isDefault = true),
                     CategoryEntity(name = "Tagihan & Utilitas", kind = CategoryKind.PENGELUARAN, iconName = "bolt", colorHex = "#6C6382", isDefault = true),
                     CategoryEntity(name = "Belanja Harian", kind = CategoryKind.PENGELUARAN, iconName = "shop", colorHex = "#9B7438", isDefault = true),
-                    CategoryEntity(name = "Reksadana & Emas", kind = CategoryKind.INVESTASI, iconName = "trending", colorHex = "#3D6B57", isDefault = true)
+                    CategoryEntity(name = "Reksadana & Emas", kind = CategoryKind.INVESTASI, iconName = "trending", colorHex = "#6E56CF", isDefault = true)
                 )
             )
             val catGaji = catIds[0]
@@ -402,7 +423,7 @@ class DatabaseSeeder(private val db: AppDatabase) {
                         name = "Catat pengeluaran harian",
                         description = "Input setiap transaksi sebelum tidur",
                         iconName = "wallet",
-                        colorHex = "#3D6B57",
+                        colorHex = "#6E56CF",
                         targetPerWeek = 7,
                         reminderTime = "21:00",
                         currentStreak = 4,
@@ -412,7 +433,7 @@ class DatabaseSeeder(private val db: AppDatabase) {
                         name = "Minum air 2 liter",
                         description = "Jaga hidrasi sepanjang aktivitas",
                         iconName = "water",
-                        colorHex = "#3B6D8C",
+                        colorHex = "#8E72E3",
                         targetPerWeek = 7,
                         reminderTime = "14:00",
                         currentStreak = 3,

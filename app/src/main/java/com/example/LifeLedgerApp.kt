@@ -25,10 +25,16 @@ class LifeLedgerApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         container.reminderScheduler.initializeChannels()
+        com.example.notification.SocialNotificationHelper.ensureChannel(this)
         appScope.launch {
             val prefs = container.preferencesStore.preferences.first()
-            if (!prefs.freshStartCompleted) {
-                container.seeder.seedIfEmpty()
+            val hasExistingLocalData = container.database.accountDao().count() > 0
+            if (hasExistingLocalData && !prefs.hasCompletedOnboarding) {
+                // Legacy user upgrading from older version: preserve all existing data & skip welcome gate
+                container.preferencesStore.setSessionFlags(
+                    hasCompletedOnboarding = true,
+                    isDemoMode = prefs.isDemoMode
+                )
             }
             container.repository.ensureDefaultTransferPresets()
             container.repository.ensureGamificationProfileAndStreak()

@@ -37,6 +37,9 @@ interface GamificationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertEvent(event: GamificationEventEntity): Long
 
+    @Query("DELETE FROM gamification_events WHERE eventDate = :date")
+    suspend fun deleteEventsForDate(date: String)
+
     @Query("DELETE FROM gamification_events")
     suspend fun deleteAllEvents()
 

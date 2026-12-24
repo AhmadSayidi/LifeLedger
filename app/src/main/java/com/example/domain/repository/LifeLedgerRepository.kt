@@ -38,6 +38,14 @@ import com.example.domain.usecase.HabitStreakCalculator
 import kotlinx.coroutines.flow.Flow
 import kotlin.random.Random
 
+data class DailyChestResult(
+    val comboXp: Int,
+    val coins: Int,
+    val gotFreeFreeze: Boolean,
+    val chestProgress: Int,
+    val alreadyOpened: Boolean = false
+)
+
 class LifeLedgerRepository(private val db: AppDatabase) {
 
     // --- Accounts ---
@@ -785,10 +793,12 @@ class LifeLedgerRepository(private val db: AppDatabase) {
             }
 
             if (existing != null && existing.isFrozen && !existing.completed) {
-                db.habitDao().updateFreezeTokens(
-                    habitId = habitId,
-                    freezeCount = (habit.freezeCount + 1).coerceAtMost(5),
-                    freezeUsedCount = (habit.freezeUsedCount - 1).coerceAtLeast(0)
+                val profile = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
+                db.gamificationDao().upsertProfile(
+                    profile.copy(
+                        streakFreezes = (profile.streakFreezes + 1).coerceAtMost(GamificationEngine.MAX_STREAK_FREEZES),
+                        updatedAt = System.currentTimeMillis()
+                    )
                 )
             }
 
@@ -804,6 +814,15 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                 )
             )
             recalculateHabitStreakLocked(habitId)
+            val becameCompleted = (existing?.completed != true) && reachedCompleted
+            if (becameCompleted && isoDate == todayIsoDate()) {
+                awardGamificationLocked(
+                    eventType = GamificationEngine.EVENT_HABIT_DONE,
+                    xp = 15,
+                    coins = 5,
+                    maxPerDay = GamificationEngine.MAX_HABIT_REWARDS_PER_DAY
+                )
+            }
             nextProgress to reachedCompleted
         }
 
@@ -830,7 +849,7 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                     false
                 }
                 existing.isFrozen -> {
-                    // Switching from frozen to completed refunds the freeze token
+                    // Switching from frozen to completed refunds the global Streak Freeze token
                     db.habitDao().insertLog(
                         existing.copy(
                             completed = true,
@@ -838,13 +857,13 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                             progressCount = maxOf(existing.progressCount, fullCount)
                         )
                     )
-                    if (habit != null) {
-                        db.habitDao().updateFreezeTokens(
-                            habitId = habitId,
-                            freezeCount = (habit.freezeCount + 1).coerceAtMost(5),
-                            freezeUsedCount = (habit.freezeUsedCount - 1).coerceAtLeast(0)
+                    val profile = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
+                    db.gamificationDao().upsertProfile(
+                        profile.copy(
+                            streakFreezes = (profile.streakFreezes + 1).coerceAtMost(GamificationEngine.MAX_STREAK_FREEZES),
+                            updatedAt = System.currentTimeMillis()
                         )
-                    }
+                    )
                     true
                 }
                 else -> {
@@ -872,15 +891,17 @@ class LifeLedgerRepository(private val db: AppDatabase) {
 
     suspend fun toggleFreezeForDate(habitId: Long, isoDate: String): Boolean {
         return db.withTransaction {
-            val habit = db.habitDao().getHabitById(habitId) ?: return@withTransaction false
+            db.habitDao().getHabitById(habitId) ?: return@withTransaction false
             val existing = db.habitDao().getLogForDate(habitId, isoDate)
+            val profile = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
             when {
                 existing != null && existing.isFrozen -> {
                     db.habitDao().deleteLog(habitId, isoDate)
-                    db.habitDao().updateFreezeTokens(
-                        habitId = habitId,
-                        freezeCount = (habit.freezeCount + 1).coerceAtMost(5),
-                        freezeUsedCount = (habit.freezeUsedCount - 1).coerceAtLeast(0)
+                    db.gamificationDao().upsertProfile(
+                        profile.copy(
+                            streakFreezes = (profile.streakFreezes + 1).coerceAtMost(GamificationEngine.MAX_STREAK_FREEZES),
+                            updatedAt = System.currentTimeMillis()
+                        )
                     )
                     recalculateHabitStreakLocked(habitId)
                     true
@@ -888,7 +909,7 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                 existing != null && existing.completed -> {
                     false // Completed day does not need a freeze
                 }
-                habit.freezeCount <= 0 -> {
+                profile.streakFreezes <= 0 -> {
                     false
                 }
                 else -> {
@@ -900,23 +921,17 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                             isFrozen = true
                         )
                     )
-                    db.habitDao().updateFreezeTokens(
-                        habitId = habitId,
-                        freezeCount = (habit.freezeCount - 1).coerceAtLeast(0),
-                        freezeUsedCount = habit.freezeUsedCount + 1
+                    db.gamificationDao().upsertProfile(
+                        profile.copy(
+                            streakFreezes = (profile.streakFreezes - 1).coerceAtLeast(0),
+                            lastFreezeUsedDate = todayIsoDate(),
+                            updatedAt = System.currentTimeMillis()
+                        )
                     )
                     recalculateHabitStreakLocked(habitId)
                     true
                 }
             }
-        }
-    }
-
-    suspend fun addFreezeToken(habitId: Long) {
-        db.withTransaction {
-            val habit = db.habitDao().getHabitById(habitId) ?: return@withTransaction
-            val next = (habit.freezeCount + 1).coerceAtMost(5)
-            db.habitDao().updateFreezeTokens(habitId, next, habit.freezeUsedCount)
         }
     }
 
@@ -1083,11 +1098,11 @@ class LifeLedgerRepository(private val db: AppDatabase) {
             .toSet()
 
         val starterCategories = listOf(
-            CategoryEntity(name = "Makan", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "food", colorHex = "#B34B3E", isDefault = true),
-            CategoryEntity(name = "Transport", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "car", colorHex = "#3B6D8C", isDefault = true),
-            CategoryEntity(name = "Tagihan", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "bolt", colorHex = "#6C6382", isDefault = true),
-            CategoryEntity(name = "Hiburan", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "gift", colorHex = "#9B7438", isDefault = true),
-            CategoryEntity(name = "Gaji", kind = com.example.core.model.CategoryKind.PEMASUKAN, iconName = "salary", colorHex = "#3D6B57", isDefault = true)
+            CategoryEntity(name = "Makan", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "food", colorHex = "#C24F68", isDefault = true),
+            CategoryEntity(name = "Transport", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "car", colorHex = "#8E72E3", isDefault = true),
+            CategoryEntity(name = "Tagihan", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "bolt", colorHex = "#6E56CF", isDefault = true),
+            CategoryEntity(name = "Hiburan", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "gift", colorHex = "#A75EB8", isDefault = true),
+            CategoryEntity(name = "Gaji", kind = com.example.core.model.CategoryKind.PEMASUKAN, iconName = "salary", colorHex = "#6E56CF", isDefault = true)
         ).filter { "${it.kind.name}:${it.name.trim().lowercase()}" !in existingCats }
 
         if (starterCategories.isNotEmpty()) {
@@ -1104,14 +1119,14 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                 name = "Minum air",
                 description = "Minimal 8 gelas / 2 liter per hari",
                 iconName = "water",
-                colorHex = "#3B6D8C",
+                colorHex = "#8E72E3",
                 targetPerWeek = 7
             ),
             HabitEntity(
                 name = "Olahraga",
                 description = "Gerak badan ringan 20–30 menit",
                 iconName = "fitness",
-                colorHex = "#3D6B57",
+                colorHex = "#6E56CF",
                 targetPerWeek = 4
             ),
             HabitEntity(
@@ -1128,6 +1143,29 @@ class LifeLedgerRepository(private val db: AppDatabase) {
         }
 
         starterCategories.size to starterHabits.size
+    }
+
+    /** Inserts only empty starter categories (no starter habits or sample transactions). */
+    suspend fun loadEmptyStarterCategoriesOnly(): Int = db.withTransaction {
+        val existingCats = db.categoryDao().getAllCategoriesOnce()
+            .filter { !it.isArchived }
+            .map { "${it.kind.name}:${it.name.trim().lowercase()}" }
+            .toSet()
+
+        val starterCategories = listOf(
+            CategoryEntity(name = "Makan", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "food", colorHex = "#C24F68", isDefault = true),
+            CategoryEntity(name = "Transport", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "car", colorHex = "#8E72E3", isDefault = true),
+            CategoryEntity(name = "Tagihan", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "bolt", colorHex = "#6E56CF", isDefault = true),
+            CategoryEntity(name = "Hiburan", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "gift", colorHex = "#A75EB8", isDefault = true),
+            CategoryEntity(name = "Belanja", kind = com.example.core.model.CategoryKind.PENGELUARAN, iconName = "shop", colorHex = "#9B7438", isDefault = true),
+            CategoryEntity(name = "Gaji", kind = com.example.core.model.CategoryKind.PEMASUKAN, iconName = "salary", colorHex = "#6E56CF", isDefault = true),
+            CategoryEntity(name = "Bonus & Lainnya", kind = com.example.core.model.CategoryKind.PEMASUKAN, iconName = "gift", colorHex = "#7B61DA", isDefault = true)
+        ).filter { "${it.kind.name}:${it.name.trim().lowercase()}" !in existingCats }
+
+        if (starterCategories.isNotEmpty()) {
+            db.categoryDao().insertAll(starterCategories)
+        }
+        starterCategories.size
     }
 
     // --- Gamifikasi Offline (XP, Level, Koin, Streak Freeze, Peti Harian, Toko) ---
@@ -1224,11 +1262,17 @@ class LifeLedgerRepository(private val db: AppDatabase) {
         return true
     }
 
-    suspend fun openDailyChest(): String = db.withTransaction {
+    suspend fun openDailyChestDetailed(): DailyChestResult = db.withTransaction {
         val today = todayIsoDate()
         val profile = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
         if (profile.lastChestOpenedDate == today) {
-            return@withTransaction "Peti Harian hari ini sudah dibuka."
+            return@withTransaction DailyChestResult(
+                comboXp = 0,
+                coins = 0,
+                gotFreeFreeze = false,
+                chestProgress = profile.freezeChestProgress,
+                alreadyOpened = true
+            )
         }
         val xpToday = db.gamificationDao().sumXpForDate(today)
         val comboBonusXp = ((xpToday * 0.15).toInt()).coerceAtLeast(15)
@@ -1268,10 +1312,105 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                 updatedAt = System.currentTimeMillis()
             )
         )
-        if (gotFreeFreeze) {
-            "Peti dibuka! +$comboBonusXp XP Combo, +$coinReward Koin & +1 Streak Freeze gratis!"
+        DailyChestResult(
+            comboXp = comboBonusXp,
+            coins = coinReward,
+            gotFreeFreeze = gotFreeFreeze,
+            chestProgress = nextChestProgress,
+            alreadyOpened = false
+        )
+    }
+
+    suspend fun openDailyChest(): String {
+        val result = openDailyChestDetailed()
+        return when {
+            result.alreadyOpened -> "Peti Harian hari ini sudah dibuka."
+            result.gotFreeFreeze -> "Peti dibuka! +${result.comboXp} XP Combo, +${result.coins} Koin & +1 Bonus Streak Freeze!"
+            else -> "Peti dibuka! +${result.comboXp} XP Combo & +${result.coins} Koin (${result.chestProgress}/${GamificationEngine.CHESTS_FOR_FREE_FREEZE} menuju Bonus Streak Freeze)."
+        }
+    }
+
+    // --- Developer Debug Helpers (strictly gated by ViewModel dev/email check) ---
+    suspend fun debugAddXp(amount: Long) = db.withTransaction {
+        val today = todayIsoDate()
+        val monthKey = today.take(7)
+        val profile = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
+        val nextXp = (profile.totalXp + amount).coerceAtLeast(0L)
+        if (amount > 0L) {
+            db.gamificationDao().insertEvent(
+                GamificationEventEntity(
+                    eventDate = today,
+                    eventType = "DEBUG_XP",
+                    xpAwarded = amount.toInt(),
+                    coinsAwarded = 0
+                )
+            )
+        }
+        val monthXp = db.gamificationDao().sumXpForMonth("$monthKey%")
+        db.gamificationDao().upsertProfile(
+            profile.copy(
+                totalXp = nextXp,
+                bestMonthlyXp = maxOf(profile.bestMonthlyXp, monthXp),
+                bestMonthlyKey = if (monthXp >= profile.bestMonthlyXp) monthKey else profile.bestMonthlyKey,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun debugAddCoins(amount: Long) = db.withTransaction {
+        val profile = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
+        db.gamificationDao().upsertProfile(
+            profile.copy(
+                coins = (profile.coins + amount).coerceAtLeast(0L),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun debugAddStreakFreeze() = db.withTransaction {
+        val profile = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
+        db.gamificationDao().upsertProfile(
+            profile.copy(
+                streakFreezes = (profile.streakFreezes + 1).coerceAtMost(GamificationEngine.MAX_STREAK_FREEZES),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun debugResetDailyMissions() = db.withTransaction {
+        val today = todayIsoDate()
+        db.gamificationDao().deleteEventsForDate(today)
+        val profile = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
+        db.gamificationDao().upsertProfile(
+            profile.copy(
+                lastChestOpenedDate = "",
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun debugSimulateMissedDay(): String {
+        val today = todayIsoDate()
+        val dayBefore = shiftIsoDate(today, -2)
+        db.withTransaction {
+            val profile = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
+            db.gamificationDao().upsertProfile(
+                profile.copy(
+                    currentAppStreak = profile.currentAppStreak.coerceAtLeast(1),
+                    bestAppStreak = maxOf(profile.bestAppStreak, profile.currentAppStreak.coerceAtLeast(1)),
+                    lastActiveDate = dayBefore,
+                    lastFreezeUsedDate = "",
+                    lastFreezeBannerDismissedDate = "",
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+        ensureGamificationProfileAndStreak()
+        val after = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
+        return if (after.lastFreezeUsedDate == today && after.currentAppStreak > 0) {
+            "Simulasi sukses: Streak Freeze otomatis dipakai! Streak ${after.currentAppStreak}h aman (sisa ${after.streakFreezes}/3)."
         } else {
-            "Peti dibuka! +$comboBonusXp XP Combo & +$coinReward Koin ($nextChestProgress/${GamificationEngine.CHESTS_FOR_FREE_FREEZE} menuju Streak Freeze)."
+            "Simulasi selesai: tidak ada Freeze tersisa, streak di-reset ke ${after.currentAppStreak}h."
         }
     }
 

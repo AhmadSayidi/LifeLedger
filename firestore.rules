@@ -44,11 +44,34 @@ service cloud.firestore {
       return resource.data;
     }
 
-    // --- Validation Blueprints (NO personal balances / pulsa revenue permitted) ---
+    function isValidPairId(id, uidA, uidB) {
+      return id == uidA + '_' + uidB || id == uidB + '_' + uidA;
+    }
+
+    function hasAcceptedRequestAfter(uidA, uidB) {
+      let id1 = uidA + '_' + uidB;
+      let id2 = uidB + '_' + uidA;
+      return (existsAfter(/databases/$(database)/documents/friend_requests/$(id1)) &&
+              getAfter(/databases/$(database)/documents/friend_requests/$(id1)).data.status == 'ACCEPTED') ||
+             (existsAfter(/databases/$(database)/documents/friend_requests/$(id2)) &&
+              getAfter(/databases/$(database)/documents/friend_requests/$(id2)).data.status == 'ACCEPTED');
+    }
+
+    function hasAcceptedRequest(uidA, uidB) {
+      let id1 = uidA + '_' + uidB;
+      let id2 = uidB + '_' + uidA;
+      return (exists(/databases/$(database)/documents/friend_requests/$(id1)) &&
+              get(/databases/$(database)/documents/friend_requests/$(id1)).data.status == 'ACCEPTED') ||
+             (exists(/databases/$(database)/documents/friend_requests/$(id2)) &&
+              get(/databases/$(database)/documents/friend_requests/$(id2)).data.status == 'ACCEPTED');
+    }
+
     function isValidUserProfile(data, userId) {
       return data.userId is string && data.userId == userId &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
         (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 120)) &&
+        (!('fcmToken' in data) || data.fcmToken == null || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+        (!('fcmTokenUpdatedAt' in data) || data.fcmTokenUpdatedAt == null || data.fcmTokenUpdatedAt is timestamp) &&
         isValidFriendCode(data.friendCode) &&
         data.level is int && data.level >= 1 && data.level <= 999 &&
         data.totalXp is int && data.totalXp >= 0 && data.totalXp <= 100000000 &&
@@ -63,12 +86,31 @@ service cloud.firestore {
       return data.friendUid is string && data.friendUid == friendUid && data.friendUid != userId &&
         isValidFriendCode(data.friendCode) &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        (!('status' in data) || data.status in ['ACCEPTED', 'PENDING']) &&
         data.level is int && data.level >= 1 && data.level <= 999 &&
         data.totalXp is int && data.totalXp >= 0 && data.totalXp <= 100000000 &&
         data.weeklyXp is int && data.weeklyXp >= 0 && data.weeklyXp <= 10000000 &&
         data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 100000 &&
         isValidWeekKey(data.weekKey) &&
         data.addedAt is timestamp && data.addedAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFriendRequest(data) {
+      return data.requestId is string && isValidId(data.requestId) &&
+        data.fromUid is string && isValidId(data.fromUid) &&
+        data.toUid is string && isValidId(data.toUid) &&
+        data.fromUid != data.toUid &&
+        isValidPairId(data.requestId, data.fromUid, data.toUid) &&
+        data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 60 &&
+        data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 60 &&
+        isValidFriendCode(data.fromFriendCode) &&
+        isValidFriendCode(data.toFriendCode) &&
+        data.participantUids is list && data.participantUids.size() == 2 &&
+        data.fromUid in data.participantUids &&
+        data.toUid in data.participantUids &&
+        data.status is string && data.status in ['PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED'] &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -93,6 +135,7 @@ service cloud.firestore {
         data.lastMessageText is string && data.lastMessageText.size() <= 300 &&
         data.lastMessageType is string && data.lastMessageType in ['TEXT', 'MOOD', 'SPLIT_BILL'] &&
         data.lastSenderUid is string && data.lastSenderUid in data.participantUids &&
+        (!('lastReadAt' in data) || data.lastReadAt is map) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -145,8 +188,9 @@ service cloud.firestore {
           'weeklyXp', 'currentStreak', 'weekKey', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'displayName', 'email', 'friendCode', 'level', 'totalXp',
-          'weeklyXp', 'currentStreak', 'weekKey', 'createdAt', 'updatedAt'
+          'userId', 'displayName', 'email', 'fcmToken', 'fcmTokenUpdatedAt',
+          'friendCode', 'level', 'totalXp', 'weeklyXp', 'currentStreak',
+          'weekKey', 'createdAt', 'updatedAt'
         ]) &&
         isValidUserProfile(incoming(), userId);
 
@@ -157,8 +201,8 @@ service cloud.firestore {
         incoming().friendCode == existing().friendCode &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'email', 'level', 'totalXp', 'weeklyXp',
-          'currentStreak', 'weekKey', 'updatedAt'
+          'displayName', 'email', 'fcmToken', 'fcmTokenUpdatedAt', 'level',
+          'totalXp', 'weeklyXp', 'currentStreak', 'weekKey', 'updatedAt'
         ]);
 
       allow delete: if isValidId(userId) && isOwner(userId);
@@ -170,13 +214,16 @@ service cloud.firestore {
 
         allow create: if isValidId(userId) &&
           isValidId(friendUid) &&
-          isOwner(userId) &&
+          (
+            isOwner(userId) ||
+            (isSignedIn() && request.auth.uid == friendUid && hasAcceptedRequestAfter(userId, friendUid))
+          ) &&
           incoming().keys().hasAll([
             'friendUid', 'friendCode', 'displayName', 'level', 'totalXp',
             'weeklyXp', 'currentStreak', 'weekKey', 'addedAt', 'updatedAt'
           ]) &&
           incoming().keys().hasOnly([
-            'friendUid', 'friendCode', 'displayName', 'level', 'totalXp',
+            'friendUid', 'friendCode', 'displayName', 'status', 'level', 'totalXp',
             'weeklyXp', 'currentStreak', 'weekKey', 'addedAt', 'updatedAt'
           ]) &&
           isValidFriendEntry(incoming(), userId, friendUid) &&
@@ -190,10 +237,10 @@ service cloud.firestore {
           incoming().friendCode == existing().friendCode &&
           incoming().addedAt == existing().addedAt &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'level', 'totalXp', 'weeklyXp', 'currentStreak', 'weekKey', 'updatedAt'
+            'displayName', 'status', 'level', 'totalXp', 'weeklyXp', 'currentStreak', 'weekKey', 'updatedAt'
           ]);
 
-        allow delete: if isValidId(userId) && isValidId(friendUid) && isOwner(userId);
+        allow delete: if isValidId(userId) && isValidId(friendUid) && (isOwner(userId) || (isSignedIn() && request.auth.uid == friendUid));
       }
     }
 
@@ -230,6 +277,94 @@ service cloud.firestore {
         existing().userId == request.auth.uid;
     }
 
+    // 3b. Zero-PII exact lookup index (by hashed email, normalized username, or UID; NO list scraping)
+    match /user_lookups/{lookupKey} {
+      allow get: if isSignedIn() && lookupKey.size() >= 4 && lookupKey.size() <= 140;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+        lookupKey.size() >= 4 && lookupKey.size() <= 140 &&
+        incoming().userId == request.auth.uid &&
+        incoming().keys().hasAll([
+          'userId', 'friendCode', 'displayName', 'level', 'totalXp',
+          'weeklyXp', 'currentStreak', 'weekKey', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'friendCode', 'displayName', 'level', 'totalXp',
+          'weeklyXp', 'currentStreak', 'weekKey', 'updatedAt'
+        ]) &&
+        isValidPublicProfile(incoming(), incoming().friendCode);
+
+      allow update: if isSignedIn() &&
+        lookupKey.size() >= 4 && lookupKey.size() <= 140 &&
+        existing().userId == request.auth.uid &&
+        incoming().userId == existing().userId &&
+        incoming().friendCode == existing().friendCode &&
+        isValidPublicProfile(incoming(), incoming().friendCode);
+
+      allow delete: if isSignedIn() && existing().userId == request.auth.uid;
+    }
+
+    // 3c. Two-way Friend Requests (visible only to sender & receiver)
+    match /friend_requests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() &&
+        (request.auth.uid == existing().fromUid || request.auth.uid == existing().toUid);
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+
+      allow create: if isValidId(requestId) &&
+        isSignedIn() &&
+        incoming().keys().hasAll([
+          'requestId', 'fromUid', 'fromName', 'fromFriendCode',
+          'toUid', 'toName', 'toFriendCode', 'participantUids',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'requestId', 'fromUid', 'fromName', 'fromFriendCode',
+          'toUid', 'toName', 'toFriendCode', 'participantUids',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().requestId == requestId &&
+        incoming().fromUid == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        isValidFriendRequest(incoming());
+
+      allow update: if isValidId(requestId) &&
+        isSignedIn() &&
+        isValidFriendRequest(incoming()) &&
+        incoming().requestId == existing().requestId &&
+        incoming().participantUids == existing().participantUids &&
+        (
+          // Receiver accepts or rejects pending request
+          (
+            request.auth.uid == existing().toUid &&
+            existing().status == 'PENDING' &&
+            incoming().status in ['ACCEPTED', 'REJECTED'] &&
+            incoming().fromUid == existing().fromUid &&
+            incoming().toUid == existing().toUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // Sender cancels pending request
+          (
+            request.auth.uid == existing().fromUid &&
+            existing().status == 'PENDING' &&
+            incoming().status == 'CANCELLED' &&
+            incoming().fromUid == existing().fromUid &&
+            incoming().toUid == existing().toUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // Either participant re-sends request after REJECTED or CANCELLED
+          (
+            request.auth.uid in existing().participantUids &&
+            existing().status in ['REJECTED', 'CANCELLED'] &&
+            incoming().fromUid == request.auth.uid &&
+            incoming().status == 'PENDING'
+          )
+        );
+
+      allow delete: if isValidId(requestId) && isSignedIn() &&
+        (request.auth.uid == existing().fromUid || request.auth.uid == existing().toUid);
+    }
+
     // 4. Friend 1-on-1 Chat Rooms (strictly limited to 2 participants)
     match /chats/{chatId} {
       allow get: if isValidId(chatId) && isSignedIn() && request.auth.uid in existing().participantUids;
@@ -238,7 +373,7 @@ service cloud.firestore {
       allow create: if isValidId(chatId) &&
         isSignedIn() &&
         incoming().keys().hasAll(['participantUids', 'lastMessageText', 'lastMessageType', 'lastSenderUid', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['participantUids', 'lastMessageText', 'lastMessageType', 'lastSenderUid', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['participantUids', 'lastMessageText', 'lastMessageType', 'lastSenderUid', 'lastReadAt', 'createdAt', 'updatedAt']) &&
         isValidChatRoom(incoming()) &&
         request.auth.uid in incoming().participantUids &&
         incoming().lastSenderUid == request.auth.uid;
@@ -249,14 +384,21 @@ service cloud.firestore {
         request.auth.uid in existing().participantUids &&
         incoming().participantUids == existing().participantUids &&
         incoming().createdAt == existing().createdAt &&
-        incoming().lastSenderUid == request.auth.uid &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'lastMessageText', 'lastMessageType', 'lastSenderUid', 'updatedAt'
-        ]);
+        (
+          (
+            incoming().lastSenderUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessageText', 'lastMessageType', 'lastSenderUid', 'lastReadAt', 'updatedAt'
+            ])
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastReadAt'])
+          )
+        );
 
       allow delete: if false;
 
-      // Messages subcollection with denormalized participantUids (no parent get() on list)
+      // Messages subcollection with denormalized participantUids & accepted-friendship check
       match /messages/{messageId} {
         allow get: if isValidId(chatId) && isValidId(messageId) && isSignedIn() && request.auth.uid in existing().participantUids;
         allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
@@ -273,7 +415,8 @@ service cloud.firestore {
           incoming().senderUid == request.auth.uid &&
           request.auth.uid in incoming().participantUids &&
           exists(/databases/$(database)/documents/chats/$(chatId)) &&
-          incoming().participantUids == get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids;
+          incoming().participantUids == get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids &&
+          hasAcceptedRequest(incoming().participantUids[0], incoming().participantUids[1]);
 
         allow update: if false;
         allow delete: if isValidId(chatId) && isValidId(messageId) && isSignedIn() && existing().senderUid == request.auth.uid;
@@ -326,6 +469,12 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(billId) && isSignedIn() && existing().creatorUid == request.auth.uid;
+    }
+
+    // 6. Public read-only app update configuration (managed only by admin/console)
+    match /app_config/{docId} {
+      allow get: if docId == 'latest';
+      allow list, write: if false;
     }
   }
 }

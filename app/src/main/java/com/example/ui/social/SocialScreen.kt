@@ -1,9 +1,13 @@
 package com.example.ui.social
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +33,8 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -37,12 +43,15 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.LocalFireDepartment
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -52,7 +61,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -60,11 +68,13 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +90,7 @@ import androidx.credentials.CredentialManager
 import com.example.core.util.formatTimeOnly
 import com.example.data.social.LeaderboardEntry
 import com.example.data.social.RemoteFriendEntry
+import com.example.data.social.RemoteFriendRequest
 import com.example.data.social.RemoteSplitBill
 import com.example.data.social.SocialUiState
 import com.example.data.social.SocialUtils
@@ -87,7 +98,9 @@ import com.example.data.social.onGoogleSignInClicked
 import com.example.data.social.shareSplitBillViaWhatsApp
 import com.example.data.social.signOutGoogleAccount
 import com.example.domain.usecase.GamificationEngine
+import com.example.notification.SocialNotificationHelper
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.FastSwipeableSnackbarHost
 import com.example.ui.components.LedgerCard
 import com.example.ui.components.StatusPill
 import com.example.ui.state.MainUiState
@@ -102,6 +115,11 @@ fun SocialScreen(
     onAuthSucceeded: () -> Unit,
     onSignedOut: () -> Unit,
     onAddFriendByCode: (String, () -> Unit) -> Unit,
+    onSendFriendRequest: (String, () -> Unit) -> Unit = onAddFriendByCode,
+    onAcceptFriendRequest: (RemoteFriendRequest) -> Unit = {},
+    onRejectFriendRequest: (RemoteFriendRequest) -> Unit = {},
+    onCancelFriendRequest: (RemoteFriendRequest) -> Unit = {},
+    onSyncFcmToken: () -> Unit = {},
     onRemoveFriend: (String) -> Unit,
     onRefreshSocial: () -> Unit,
     onUpdateDisplayName: (String) -> Unit,
@@ -117,20 +135,54 @@ fun SocialScreen(
     onMarkSplitBillWaitingPaid: (RemoteSplitBill) -> Unit = {},
     onConfirmSplitBillPaid: (RemoteSplitBill, String, Long?) -> Unit = { _, _, _ -> },
     onShowToast: (String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    embeddedInTab: Boolean = false
 ) {
-    BackHandler { onBack() }
+    if (!embeddedInTab) {
+        BackHandler { onBack() }
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     var isSigningIn by remember { mutableStateOf(false) }
-    var friendCodeInput by remember { mutableStateOf("") }
+    var friendQueryInput by remember { mutableStateOf("") }
     var showEditNameDialog by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf("") }
     var pendingDeleteFriend by remember { mutableStateOf<RemoteFriendEntry?>(null) }
     var showCreateSplitBill by remember { mutableStateOf(false) }
+    var hasNotifPermission by remember {
+        mutableStateOf(SocialNotificationHelper.canPostNotifications(context))
+    }
+    var hasPromptedNotif by rememberSaveable { mutableStateOf(false) }
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted
+        if (granted) {
+            onSyncFcmToken()
+            onShowToast("Notifikasi chat & permintaan teman diaktifkan.")
+        }
+    }
+
+    LaunchedEffect(socialState.isSignedIn) {
+        if (socialState.isSignedIn) {
+            onSyncFcmToken()
+        }
+        hasNotifPermission = SocialNotificationHelper.canPostNotifications(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission && !hasPromptedNotif) {
+            hasPromptedNotif = true
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val acceptedFriends = remember(socialState.friends, socialState.acceptedRequestUids) {
+        socialState.friends.filter { it.friendUid in socialState.acceptedRequestUids }
+    }
+    val legacyUnverifiedFriends = remember(socialState.friends, socialState.acceptedRequestUids) {
+        socialState.friends.filter { it.friendUid !in socialState.acceptedRequestUids }
+    }
 
     val gProfile = state.gamification.profile
     val localLevelInfo = remember(gProfile.totalXp) {
@@ -190,8 +242,13 @@ fun SocialScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        containerColor = MaterialTheme.colorScheme.background
+        snackbarHost = { FastSwipeableSnackbarHost(snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = if (embeddedInTab) {
+            androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0)
+        } else {
+            androidx.compose.material3.ScaffoldDefaults.contentWindowInsets
+        }
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -203,7 +260,12 @@ fun SocialScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 680.dp),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = if (embeddedInTab) 140.dp else 36.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // Header
@@ -212,11 +274,13 @@ fun SocialScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.testTag("social_back_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali")
+                        if (!embeddedInTab) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.testTag("social_back_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali")
+                            }
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Sosial & Teman", style = MaterialTheme.typography.headlineSmall)
@@ -268,6 +332,42 @@ fun SocialScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
+                        }
+                    }
+                }
+
+                    // Notification permission reminder card (Android 13+)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission) {
+                    item {
+                        Surface(
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Aktifkan notifikasi agar tidak ketinggalan chat baru & permintaan teman.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                    modifier = Modifier.testTag("social_enable_notif_button")
+                                ) {
+                                    Text("Aktifkan")
+                                }
+                            }
                         }
                     }
                 }
@@ -555,16 +655,16 @@ fun SocialScreen(
                         }
                     }
 
-                    // Add Friend Card
+                    // Send Friend Request Card (two-way approval)
                     item {
                         LedgerCard {
                             Text(
-                                text = "Tambah Teman",
+                                text = "Kirim Permintaan Teman",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Masukkan Kode Teman unik milik temanmu (contoh: LL-A1B2C3).",
+                                text = "Cari menggunakan Kode Teman (LL-XXXXXX), username, email, atau User ID. Chat & Split Bill hanya aktif setelah permintaan diterima kedua pihak.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -575,10 +675,10 @@ fun SocialScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 OutlinedTextField(
-                                    value = friendCodeInput,
-                                    onValueChange = { friendCodeInput = it.uppercase().take(12) },
-                                    label = { Text("Kode Teman") },
-                                    placeholder = { Text("LL-XXXXXX") },
+                                    value = friendQueryInput,
+                                    onValueChange = { friendQueryInput = it.take(120) },
+                                    label = { Text("Kode / Username / Email / ID") },
+                                    placeholder = { Text("LL-XXXXXX atau nama") },
                                     singleLine = true,
                                     modifier = Modifier
                                         .weight(1f)
@@ -586,11 +686,12 @@ fun SocialScreen(
                                 )
                                 Button(
                                     onClick = {
-                                        onAddFriendByCode(friendCodeInput) {
-                                            friendCodeInput = ""
+                                        onSendFriendRequest(friendQueryInput.trim()) {
+                                            friendQueryInput = ""
+                                            selectedTab = 1
                                         }
                                     },
-                                    enabled = !socialState.isAddingFriend && friendCodeInput.trim().length >= 7,
+                                    enabled = !socialState.isAddingFriend && friendQueryInput.trim().length >= 2,
                                     modifier = Modifier.testTag("social_add_friend_button")
                                 ) {
                                     if (socialState.isAddingFriend) {
@@ -602,7 +703,7 @@ fun SocialScreen(
                                     } else {
                                         Icon(Icons.Outlined.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Tambah")
+                                        Text("Kirim")
                                     }
                                 }
                             }
@@ -623,8 +724,30 @@ fun SocialScreen(
                                 selected = selectedTab == 1,
                                 onClick = { selectedTab = 1 },
                                 modifier = Modifier.testTag("social_tab_friends"),
-                                text = { Text("Teman (${socialState.friends.size})", maxLines = 1) },
-                                icon = { Icon(Icons.Outlined.Group, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                                text = {
+                                    Text(
+                                        text = "Teman (${acceptedFriends.size})",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                icon = {
+                                    val pendingCount = socialState.incomingRequests.size
+                                    if (pendingCount > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge {
+                                                    Text(pendingCount.coerceAtMost(99).toString())
+                                                }
+                                            }
+                                        ) {
+                                            Icon(Icons.Outlined.Group, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        }
+                                    } else {
+                                        Icon(Icons.Outlined.Group, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    }
+                                }
                             )
                             Tab(
                                 selected = selectedTab == 2,
@@ -653,12 +776,58 @@ fun SocialScreen(
                             }
                         }
                         1 -> {
-                            if (socialState.friends.isEmpty()) {
+                            if (socialState.incomingRequests.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = "Permintaan Masuk (${socialState.incomingRequests.size})",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                items(
+                                    items = socialState.incomingRequests,
+                                    key = { "req_in_${it.requestId}" }
+                                ) { req ->
+                                    IncomingFriendRequestCard(
+                                        request = req,
+                                        onAccept = { onAcceptFriendRequest(req) },
+                                        onReject = { onRejectFriendRequest(req) }
+                                    )
+                                }
+                            }
+
+                            if (socialState.sentRequests.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = "Permintaan Terkirim (${socialState.sentRequests.size})",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                items(
+                                    items = socialState.sentRequests,
+                                    key = { "req_out_${it.requestId}" }
+                                ) { req ->
+                                    SentFriendRequestCard(
+                                        request = req,
+                                        onCancel = { onCancelFriendRequest(req) }
+                                    )
+                                }
+                            }
+
+                            item {
+                                Text(
+                                    text = "Teman Diterima (${acceptedFriends.size})",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+
+                            if (acceptedFriends.isEmpty()) {
                                 item {
                                     EmptyStateCard(
                                         icon = Icons.Outlined.Group,
-                                        title = "Belum ada teman terhubung",
-                                        subtitle = "Bagikan kode ${socialState.friendCode} atau masukkan kode temanmu di atas untuk mulai chat & Split Bill!"
+                                        title = "Belum ada teman terhubung dua arah",
+                                        subtitle = "Bagikan kode ${socialState.friendCode} atau kirim permintaan di atas. Setelah kedua pihak menerima, chat & Split Bill langsung aktif!"
                                     )
                                 }
                             } else {
@@ -670,7 +839,7 @@ fun SocialScreen(
                                     )
                                 }
                                 items(
-                                    items = socialState.friends,
+                                    items = acceptedFriends,
                                     key = { "friend_${it.friendUid}" }
                                 ) { friend ->
                                     FriendListItemCard(
@@ -681,11 +850,56 @@ fun SocialScreen(
                                     )
                                 }
                             }
+
+                            if (legacyUnverifiedFriends.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = "Perlu Konfirmasi Ulang (${legacyUnverifiedFriends.size})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                items(
+                                    items = legacyUnverifiedFriends,
+                                    key = { "legacy_${it.friendUid}" }
+                                ) { friend ->
+                                    Surface(
+                                        shape = MaterialTheme.shapes.large,
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = friend.displayName.ifBlank { friend.friendCode },
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                                                )
+                                                Text(
+                                                    text = "${friend.friendCode} • Perlu persetujuan 2 arah agar chat aktif",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            FilledTonalButton(
+                                                onClick = { onSendFriendRequest(friend.friendCode) {} }
+                                            ) {
+                                                Text("Minta")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         else -> {
                             item {
                                 Button(
                                     onClick = { showCreateSplitBill = true },
+                                    enabled = acceptedFriends.isNotEmpty(),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("social_create_split_bill_btn")
@@ -780,7 +994,7 @@ fun SocialScreen(
         CreateSplitBillDialog(
             currentUid = socialState.uid,
             currentDisplayName = socialState.displayName.ifBlank { "Kamu" },
-            friends = socialState.friends,
+            friends = acceptedFriends,
             onSubmit = { title, subtotal, tax, method, participants ->
                 onCreateSplitBill(title, subtotal, tax, method, participants) {
                     showCreateSplitBill = false
@@ -789,6 +1003,139 @@ fun SocialScreen(
             },
             onDismiss = { showCreateSplitBill = false }
         )
+    }
+}
+
+@Composable
+private fun IncomingFriendRequestCard(
+    request: RemoteFriendRequest,
+    onAccept: () -> Unit,
+    onReject: () -> Unit
+) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("friend_request_in_${request.requestId}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = (request.fromName.firstOrNull() ?: 'T').uppercase(),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = request.fromName.ifBlank { request.fromFriendCode },
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${request.fromFriendCode} • Ingin berteman denganmu",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onReject,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("friend_reject_${request.requestId}")
+                ) {
+                    Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Tolak")
+                }
+                Button(
+                    onClick = onAccept,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("friend_accept_${request.requestId}")
+                ) {
+                    Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Terima")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SentFriendRequestCard(
+    request: RemoteFriendRequest,
+    onCancel: () -> Unit
+) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("friend_request_out_${request.requestId}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = request.toName.ifBlank { request.toFriendCode },
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = request.toFriendCode,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    StatusPill(
+                        text = "Menunggu",
+                        textColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    )
+                }
+            }
+            TextButton(
+                onClick = onCancel,
+                modifier = Modifier.testTag("friend_cancel_${request.requestId}")
+            ) {
+                Text("Batalkan", color = MaterialTheme.colorScheme.error)
+            }
+        }
     }
 }
 

@@ -8,6 +8,8 @@
         "userId": { "type": "string" },
         "displayName": { "type": "string" },
         "email": { "type": "string" },
+        "fcmToken": { "type": "string" },
+        "fcmTokenUpdatedAt": { "type": "string", "format": "date-time" },
         "friendCode": { "type": "string" },
         "level": { "type": "integer" },
         "totalXp": { "type": "integer" },
@@ -63,10 +65,30 @@
         "lastMessageText": { "type": "string" },
         "lastMessageType": { "type": "string", "enum": ["TEXT", "MOOD", "SPLIT_BILL"] },
         "lastSenderUid": { "type": "string" },
+        "lastReadAt": { "type": "object", "description": "Timestamp terakhir masing-masing UID membaca ruang chat." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["participantUids", "lastMessageText", "lastMessageType", "lastSenderUid", "createdAt", "updatedAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Permintaan pertemanan 2 arah (PENDING, ACCEPTED, REJECTED, CANCELLED) yang hanya terlihat oleh pengirim dan penerima.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string" },
+        "fromUid": { "type": "string" },
+        "fromName": { "type": "string" },
+        "fromFriendCode": { "type": "string" },
+        "toUid": { "type": "string" },
+        "toName": { "type": "string" },
+        "toFriendCode": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REJECTED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestId", "fromUid", "fromName", "fromFriendCode", "toUid", "toName", "toFriendCode", "participantUids", "status", "createdAt", "updatedAt"]
     },
     "ChatMessage": {
       "title": "ChatMessage",
@@ -109,6 +131,19 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["creatorUid", "creatorName", "title", "subtotalAmount", "taxOrFeeAmount", "totalAmount", "splitMethod", "participantUids", "shares", "participantNames", "participantStatuses", "overallStatus", "createdAt", "updatedAt"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Konfigurasi publik read-only untuk pemeriksaan update aplikasi dari dokumen app_config/latest.",
+      "type": "object",
+      "properties": {
+        "latestVersionCode": { "type": "integer" },
+        "latestVersionName": { "type": "string" },
+        "apkDownloadUrl": { "type": "string" },
+        "releaseNotes": { "type": "string" },
+        "isForceUpdate": { "type": "boolean" }
+      },
+      "required": ["latestVersionCode", "latestVersionName", "apkDownloadUrl", "releaseNotes", "isForceUpdate"]
     }
   },
   "firestore": {
@@ -124,6 +159,14 @@
       "schema": { "$ref": "#/entities/PublicProfile" },
       "description": "Kartu profil publik non-PII untuk pencarian tepat berdasarkan kode teman."
     },
+    "/user_lookups/{lookupKey}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Indeks pencarian tepat non-PII berdasarkan hash SHA-256 email, username ternormalisasi, atau UID (tanpa list)."
+    },
+    "/friend_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Permintaan pertemanan 2 arah yang hanya dapat diakses oleh pengirim dan penerima."
+    },
     "/chats/{chatId}": {
       "schema": { "$ref": "#/entities/ChatRoom" },
       "description": "Metadata ruang chat 1-on-1 antar 2 teman."
@@ -135,6 +178,10 @@
     "/splitBills/{billId}": {
       "schema": { "$ref": "#/entities/SplitBill" },
       "description": "Tagihan patungan (Split Bill) real-time yang hanya dibagikan ke partisipan terkait."
+    },
+    "/app_config/{docId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Konfigurasi versi terbaru aplikasi (read-only khusus dokumen latest, dikelola admin)."
     }
   }
 }

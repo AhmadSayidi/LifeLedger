@@ -151,8 +151,8 @@ class LedgyHabitWidget : GlanceAppWidget() {
                         snapshot.weekDays.forEachIndexed { index, day ->
                             if (index > 0) Spacer(modifier = GlanceModifier.width(4.dp))
                             val circleBg = when (day.status) {
-                                DayBadgeStatus.DONE -> Color(0xFF34D399)
-                                DayBadgeStatus.FROZEN -> Color(0xFF38BDF8)
+                                DayBadgeStatus.DONE -> Color(0xFFBFA9FF)
+                                DayBadgeStatus.FROZEN -> Color(0xFFDCCEFF)
                                 DayBadgeStatus.EMPTY -> if (day.isToday) Color(0x66FFFFFF) else Color(0x2EFFFFFF)
                             }
                             val symbol = when (day.status) {
@@ -238,7 +238,7 @@ class LedgyHabitWidget : GlanceAppWidget() {
                             Text(
                                 text = if (allDone) "✔ Aman!" else "✔ Cek Cepat",
                                 style = TextStyle(
-                                    color = ColorProvider(if (allDone) Color.White else Color(0xFF065F46)),
+                                    color = ColorProvider(if (allDone) Color.White else Color(0xFF553FA3)),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 ),

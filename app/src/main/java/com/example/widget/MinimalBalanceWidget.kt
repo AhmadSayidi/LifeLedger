@@ -54,7 +54,7 @@ class MinimalBalanceWidget : GlanceAppWidget() {
             Box(
                 modifier = GlanceModifier
                     .fillMaxSize()
-                    .background(Color(0xFF1F2937))
+                    .background(Color(0xFF261E3B))
                     .cornerRadius(16.dp)
                     .padding(horizontal = 12.dp, vertical = 6.dp)
                     .clickable(actionStartActivity(openHomeIntent)),
@@ -87,7 +87,7 @@ class MinimalBalanceWidget : GlanceAppWidget() {
                         Spacer(modifier = GlanceModifier.width(8.dp))
                         Box(
                             modifier = GlanceModifier
-                                .background(Color(0xFF10B981))
+                                .background(Color(0xFF7B61DA))
                                 .cornerRadius(999.dp)
                                 .padding(horizontal = 12.dp, vertical = 4.dp)
                                 .clickable(actionStartActivity(openQuickAddIntent)),

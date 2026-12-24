@@ -39,7 +39,7 @@ data class UserPreferences(
     val lockInvestments: Boolean = false,
     val lockDebts: Boolean = false,
     val lockJournal: Boolean = false,
-    val accentPalette: AccentPalette = AccentPalette.EMERALD,
+    val accentPalette: AccentPalette = AccentPalette.SALO_PURPLE,
     val fontScale: FontScaleOption = FontScaleOption.NORMAL,
     val dailySummaryNotifEnabled: Boolean = false,
     val minimalWidgetEnabled: Boolean = false,
@@ -49,7 +49,11 @@ data class UserPreferences(
     val notifAllowedPackagesCsv: String = DEFAULT_NOTIF_PACKAGES_CSV,
     val modulePulsaEnabled: Boolean = true,
     val moduleInvestmentsEnabled: Boolean = true,
+    val moduleSocialEnabled: Boolean = true,
     val onboardingCompleted: Boolean = false,
+    val hasCompletedOnboarding: Boolean = false,
+    val isDemoMode: Boolean = false,
+    val homeCoachMarksSeen: Boolean = false,
     val paydayCycleStartDay: Int = 1,
     val nightTxReminderEnabled: Boolean = false,
     val nightTxReminderTime: String = "20:30",
@@ -94,7 +98,11 @@ class UserPreferencesStore(private val context: Context) {
         val NOTIF_ALLOWED_PACKAGES_CSV = stringPreferencesKey("notif_allowed_packages_csv")
         val MODULE_PULSA_ENABLED = booleanPreferencesKey("module_pulsa_enabled")
         val MODULE_INVESTMENTS_ENABLED = booleanPreferencesKey("module_investments_enabled")
+        val MODULE_SOCIAL_ENABLED = booleanPreferencesKey("module_social_enabled")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
+        val IS_DEMO_MODE = booleanPreferencesKey("is_demo_mode")
+        val HOME_COACH_MARKS_SEEN = booleanPreferencesKey("home_coach_marks_seen")
         val PAYDAY_CYCLE_START_DAY = androidx.datastore.preferences.core.intPreferencesKey("payday_cycle_start_day")
         val NIGHT_TX_REMINDER_ENABLED = booleanPreferencesKey("night_tx_reminder_enabled")
         val NIGHT_TX_REMINDER_TIME = stringPreferencesKey("night_tx_reminder_time")
@@ -128,7 +136,7 @@ class UserPreferencesStore(private val context: Context) {
             lockInvestments = prefs[Keys.LOCK_INVESTMENTS] ?: false,
             lockDebts = prefs[Keys.LOCK_DEBTS] ?: false,
             lockJournal = prefs[Keys.LOCK_JOURNAL] ?: false,
-            accentPalette = AccentPalette.entries.firstOrNull { it.name == prefs[Keys.ACCENT_PALETTE] } ?: AccentPalette.EMERALD,
+            accentPalette = AccentPalette.entries.firstOrNull { it.name == prefs[Keys.ACCENT_PALETTE] } ?: AccentPalette.SALO_PURPLE,
             fontScale = FontScaleOption.entries.firstOrNull { it.name == prefs[Keys.FONT_SCALE] } ?: FontScaleOption.NORMAL,
             dailySummaryNotifEnabled = prefs[Keys.DAILY_SUMMARY_NOTIF] ?: false,
             minimalWidgetEnabled = prefs[Keys.MINIMAL_WIDGET_ENABLED] ?: false,
@@ -138,7 +146,11 @@ class UserPreferencesStore(private val context: Context) {
             notifAllowedPackagesCsv = prefs[Keys.NOTIF_ALLOWED_PACKAGES_CSV] ?: DEFAULT_NOTIF_PACKAGES_CSV,
             modulePulsaEnabled = prefs[Keys.MODULE_PULSA_ENABLED] ?: true,
             moduleInvestmentsEnabled = prefs[Keys.MODULE_INVESTMENTS_ENABLED] ?: true,
+            moduleSocialEnabled = prefs[Keys.MODULE_SOCIAL_ENABLED] ?: true,
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: (prefs[Keys.ONBOARDING_COMPLETED] ?: false),
+            isDemoMode = prefs[Keys.IS_DEMO_MODE] ?: false,
+            homeCoachMarksSeen = prefs[Keys.HOME_COACH_MARKS_SEEN] ?: false,
             paydayCycleStartDay = (prefs[Keys.PAYDAY_CYCLE_START_DAY] ?: 1).coerceIn(1, 28),
             nightTxReminderEnabled = prefs[Keys.NIGHT_TX_REMINDER_ENABLED] ?: false,
             nightTxReminderTime = prefs[Keys.NIGHT_TX_REMINDER_TIME] ?: "20:30",
@@ -281,14 +293,39 @@ class UserPreferencesStore(private val context: Context) {
         context.lifeLedgerDataStore.edit { it[Keys.MODULE_INVESTMENTS_ENABLED] = enabled }
     }
 
+    suspend fun setModuleSocialEnabled(enabled: Boolean) {
+        context.lifeLedgerDataStore.edit { it[Keys.MODULE_SOCIAL_ENABLED] = enabled }
+    }
+
+    suspend fun setHomeCoachMarksSeen(seen: Boolean) {
+        context.lifeLedgerDataStore.edit { it[Keys.HOME_COACH_MARKS_SEEN] = seen }
+    }
+
     suspend fun setOnboardingCompleted(
         pulsaEnabled: Boolean,
-        investmentsEnabled: Boolean
+        investmentsEnabled: Boolean,
+        socialEnabled: Boolean = true,
+        isDemoMode: Boolean = false
     ) {
         context.lifeLedgerDataStore.edit {
             it[Keys.MODULE_PULSA_ENABLED] = pulsaEnabled
             it[Keys.MODULE_INVESTMENTS_ENABLED] = investmentsEnabled
+            it[Keys.MODULE_SOCIAL_ENABLED] = socialEnabled
             it[Keys.ONBOARDING_COMPLETED] = true
+            it[Keys.HAS_COMPLETED_ONBOARDING] = true
+            it[Keys.IS_DEMO_MODE] = isDemoMode
+            it[Keys.HOME_COACH_MARKS_SEEN] = isDemoMode // skip empty-mode coach marks in Demo Mode
+        }
+    }
+
+    suspend fun setSessionFlags(
+        hasCompletedOnboarding: Boolean,
+        isDemoMode: Boolean
+    ) {
+        context.lifeLedgerDataStore.edit {
+            it[Keys.ONBOARDING_COMPLETED] = hasCompletedOnboarding
+            it[Keys.HAS_COMPLETED_ONBOARDING] = hasCompletedOnboarding
+            it[Keys.IS_DEMO_MODE] = isDemoMode
         }
     }
 

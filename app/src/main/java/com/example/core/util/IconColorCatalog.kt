@@ -162,14 +162,14 @@ object IconColorCatalog {
     )
 
     val colors: List<ColorOption> = listOf(
-        ColorOption("#3D6B57", "Sage", Color(0xFF3D6B57)),
-        ColorOption("#557A67", "Eucalyptus", Color(0xFF557A67)),
-        ColorOption("#3B6D8C", "Biru Tenang", Color(0xFF3B6D8C)),
-        ColorOption("#9B7438", "Ochre", Color(0xFF9B7438)),
-        ColorOption("#B34B3E", "Terakota", Color(0xFFB34B3E)),
+        ColorOption("#6E56CF", "Salo Purple", Color(0xFF6E56CF)),
+        ColorOption("#8E72E3", "Lavender", Color(0xFF8E72E3)),
+        ColorOption("#A25F96", "Orchid", Color(0xFFA25F96)),
         ColorOption("#6C6382", "Slate Ungu", Color(0xFF6C6382)),
-        ColorOption("#4A7A76", "Teal Halus", Color(0xFF4A7A76)),
-        ColorOption("#6D726C", "Batu", Color(0xFF6D726C))
+        ColorOption("#6260B8", "Iris", Color(0xFF6260B8)),
+        ColorOption("#9F70A8", "Plum Lembut", Color(0xFF9F70A8)),
+        ColorOption("#BE4B65", "Berry Rose", Color(0xFFBE4B65)),
+        ColorOption("#B07D2B", "Emas Lembut", Color(0xFFB07D2B))
     )
 
     private data class SuggestionRule(
@@ -197,7 +197,7 @@ object IconColorCatalog {
         SuggestionRule(
             keywords = listOf("ojol", "gojek", "grab", "motor", "mobil", "transport", "parkir", "tol", "bus", "angkot", "kereta", "krl", "mrt", "lrt", "pesawat", "tiket", "bengkel", "servis", "oli", "ban", "cuci motor", "cuci mobil"),
             iconKeys = listOf("car", "bike", "bus", "train", "flight"),
-            colorHex = "#3B6D8C"
+            colorHex = "#8E72E3"
         ),
         SuggestionRule(
             keywords = listOf("baju", "kaos", "celana", "sepatu", "fashion", "pakaian", "outfit", "hijab", "tas", "uniqlo"),
@@ -217,7 +217,7 @@ object IconColorCatalog {
         SuggestionRule(
             keywords = listOf("wifi", "internet", "indihome", "biznet", "kuota", "paket data", "pulsa", "telkomsel", "xl", "indosat", "tri", "smartfren", "hp", "telepon"),
             iconKeys = listOf("wifi", "phone", "bolt", "laptop"),
-            colorHex = "#3B6D8C"
+            colorHex = "#7B61DA"
         ),
         SuggestionRule(
             keywords = listOf("air", "pdam", "galon", "aqua", "gas", "lpg", "kos", "kontrakan", "sewa", "rumah", "kpr", "kebersihan", "sampah"),
@@ -237,17 +237,17 @@ object IconColorCatalog {
         SuggestionRule(
             keywords = listOf("kuliah", "sekolah", "spp", "ukt", "kursus", "les", "bimbel", "belajar", "pendidikan", "buku", "alat tulis", "kampus", "seminar", "workshop"),
             iconKeys = listOf("school", "menu_book", "book", "laptop"),
-            colorHex = "#3B6D8C"
+            colorHex = "#8E72E3"
         ),
         SuggestionRule(
             keywords = listOf("gaji", "salary", "upah", "honor", "fee", "freelance", "proyek", "komisi", "thr", "bonus", "insentif", "dividen", "bunga", "cashback"),
             iconKeys = listOf("salary", "money", "monetization", "wallet", "trending"),
-            colorHex = "#3D6B57"
+            colorHex = "#6E56CF"
         ),
         SuggestionRule(
             keywords = listOf("bisnis", "usaha", "jualan", "modal", "stok", "agen", "laba", "untung", "omzet", "toko", "iklan", "ads", "marketing", "promosi", "kantor", "kerja", "software", "hosting", "domain"),
             iconKeys = listOf("store", "trending", "campaign", "work", "code"),
-            colorHex = "#3D6B57"
+            colorHex = "#6E56CF"
         ),
         SuggestionRule(
             keywords = listOf("investasi", "saham", "reksadana", "crypto", "kripto", "emas", "obligasi", "deposito", "nabung", "tabungan", "saving", "darurat", "bank", "kartu kredit", "cicilan", "hutang", "piutang", "pinjaman", "pajak", "admin", "transfer"),
@@ -300,7 +300,7 @@ object IconColorCatalog {
     fun resolveIcon(key: String): ImageVector =
         icons.firstOrNull { it.key == key }?.icon ?: Icons.Outlined.Category
 
-    fun resolveColor(hex: String, fallback: Color = Color(0xFF3D6B57)): Color = try {
+    fun resolveColor(hex: String, fallback: Color = Color(0xFF6E56CF)): Color = try {
         Color(android.graphics.Color.parseColor(hex))
     } catch (_: Exception) {
         fallback

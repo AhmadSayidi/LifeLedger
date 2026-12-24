@@ -8,6 +8,7 @@ import com.example.data.local.db.DatabaseSeeder
 import com.example.data.preferences.UserPreferencesStore
 import com.example.data.social.ChatSplitBillRepository
 import com.example.data.social.SocialRepository
+import com.example.data.update.AppUpdateChecker
 import com.example.domain.repository.LifeLedgerRepository
 import com.example.notification.ReminderSchedulerScaffold
 
@@ -23,4 +24,5 @@ class AppContainer(context: Context) {
     val backupManager: JsonBackupManager by lazy { JsonBackupManager(appContext, database) }
     val pulsaImportCoordinator: PulsaImportCoordinator by lazy { PulsaImportCoordinator(appContext) }
     val reminderScheduler: ReminderSchedulerScaffold by lazy { ReminderSchedulerScaffold(appContext) }
+    val appUpdateChecker: AppUpdateChecker by lazy { AppUpdateChecker(appContext) }
 }
