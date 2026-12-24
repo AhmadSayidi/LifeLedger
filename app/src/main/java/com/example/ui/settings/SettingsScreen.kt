@@ -7,9 +7,19 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,7 +28,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,64 +37,67 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Category
-import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material3.Surface
-import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.core.model.AccentPalette
 import com.example.core.model.FontScaleOption
 import com.example.core.model.ThemeMode
 import com.example.core.util.formatDateTime
+import com.example.data.social.SocialUiState
 import com.example.notification.BankNotificationListenerService
 import com.example.notification.NotificationTxParser
 import com.example.security.BiometricAuthHelper
 import com.example.ui.components.IconCircleBadge
-import com.example.ui.components.LedgerCard
-import com.example.ui.components.SectionHeader
 import com.example.ui.finance.WishlistCalculatorDialog
-import com.example.data.social.SocialUiState
 import com.example.ui.state.LifeLedgerViewModel
 import com.example.ui.state.MainUiState
 
@@ -107,6 +119,13 @@ fun SettingsScreen(
     BackHandler { onBack() }
     val context = LocalContext.current
     val prefs = state.prefs
+
+    // Accordion expanded state — collapsed by default for a clean, uncluttered overview
+    var expandedKey by rememberSaveable { mutableStateOf<String?>(null) }
+    fun toggleSection(key: String) {
+        expandedKey = if (expandedKey == key) null else key
+    }
+
     var showPinDialog by remember { mutableStateOf(false) }
     var newPin by remember { mutableStateOf("") }
     var confirmRemovePin by remember { mutableStateOf(false) }
@@ -115,7 +134,7 @@ fun SettingsScreen(
     var cycleDayDraft by remember { mutableStateOf(prefs.paydayCycleStartDay.toString()) }
     var showNightTimeDialog by remember { mutableStateOf(false) }
     var nightTimeDraft by remember { mutableStateOf(prefs.nightTxReminderTime) }
-    var freshStartStep by remember { mutableStateOf(0) } // 0=none, 1=warn, 2=final confirm
+    var freshStartStep by remember { mutableStateOf(0) }
     var versionTapCount by remember { mutableIntStateOf(0) }
     var lastVersionTapAt by remember { mutableStateOf(0L) }
     var showDevDebugDialog by remember { mutableStateOf(false) }
@@ -148,7 +167,7 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .widthIn(max = 680.dp),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 Row(
@@ -162,24 +181,26 @@ fun SettingsScreen(
                 }
             }
 
-            // Mode Demo banner inside Settings
+            // Mode Demo banner (shown only while in Demo Mode)
             if (prefs.isDemoMode) {
                 item {
                     Surface(
                         shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.tertiaryContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("settings_demo_mode_banner")
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Info,
@@ -194,7 +215,7 @@ fun SettingsScreen(
                                         color = MaterialTheme.colorScheme.onTertiaryContainer
                                     )
                                     Text(
-                                        text = "Keluar dari data contoh untuk masuk dengan akun Google & mulai dari database kosong.",
+                                        text = "Keluar untuk masuk akun Google & mulai database kosong.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
                                     )
@@ -213,12 +234,23 @@ fun SettingsScreen(
                 }
             }
 
-            // Account & Online Social (Optional Hybrid Mode)
-            item { SectionHeader(title = "Akun & Sosial (Opsional)") }
+            // Compact Account & Social row card (flat, single crisp border)
             item {
-                LedgerCard(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)) {
+                Surface(
+                    onClick = onOpenSocial,
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_open_social_button")
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -233,39 +265,45 @@ fun SettingsScreen(
                                 text = if (socialState.isSignedIn) {
                                     socialState.displayName.ifBlank { "Akun Google Terhubung" }
                                 } else {
-                                    "Mode Tamu (Offline)"
+                                    "Akun & Sosial (Opsional)"
                                 },
-                                style = MaterialTheme.typography.titleSmall
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (socialState.isSignedIn) {
-                                    "Kode: ${socialState.friendCode.ifBlank { "Menyiapkan..." }} • Data keuangan tetap lokal"
+                                    "Kode: ${socialState.friendCode.ifBlank { "..." }} • Keuangan tetap lokal"
                                 } else {
-                                    "Masuk Google untuk Kode Teman & Leaderboard XP. Keuangan tetap 100% lokal."
+                                    "Mode Tamu • Ketuk untuk masuk Google"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = onOpenSocial,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_open_social_button")
-                    ) {
-                        Text(if (socialState.isSignedIn) "Buka Teman & Leaderboard" else "Masuk / Kelola Akun Sosial")
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
 
-            // Appearance & Privacy
-            item { SectionHeader(title = "Tampilan & Privasi") }
+            // 1. Tampilan
             item {
-                LedgerCard {
-                    Text("Tema Aplikasi", style = MaterialTheme.typography.titleSmall)
-                    Spacer(Modifier.height(8.dp))
+                SettingsAccordionGroup(
+                    icon = Icons.Outlined.Palette,
+                    title = "Tampilan",
+                    subtitle = "${prefs.themeMode.label} • ${prefs.accentPalette.label} • Teks ${prefs.fontScale.label}",
+                    expanded = expandedKey == "appearance",
+                    onToggle = { toggleSection("appearance") },
+                    testTag = "settings_group_appearance"
+                ) {
+                    Text("Tema Aplikasi", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(6.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ThemeMode.entries.forEach { mode ->
                             FilterChip(
@@ -275,8 +313,8 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Text("Warna Aksen", style = MaterialTheme.typography.titleSmall)
+                    SettingsDivider()
+                    Text("Warna Aksen", style = MaterialTheme.typography.labelLarge)
                     Spacer(Modifier.height(6.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -299,8 +337,8 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Text("Ukuran Teks", style = MaterialTheme.typography.titleSmall)
+                    SettingsDivider()
+                    Text("Ukuran Teks", style = MaterialTheme.typography.labelLarge)
                     Spacer(Modifier.height(6.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FontScaleOption.entries.forEach { option ->
@@ -312,7 +350,7 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    SettingsDivider()
                     SettingSwitchRow(
                         title = "Mode Privasi (Sembunyikan Saldo)",
                         subtitle = "Ganti semua angka nominal dengan ••••••",
@@ -322,72 +360,109 @@ fun SettingsScreen(
                 }
             }
 
-            // Data management
-            item { SectionHeader(title = "Rekening & Kategori Custom") }
+            // 2. Keuangan & Modul
             item {
-                LedgerCard(onClick = onOpenManageAccounts, modifier = Modifier.testTag("settings_manage_accounts")) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconCircleBadge(
-                            icon = Icons.Outlined.AccountBalanceWallet,
-                            tint = MaterialTheme.colorScheme.primary,
-                            containerColor = MaterialTheme.colorScheme.primaryContainer
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Kelola Rekening / Dompet", style = MaterialTheme.typography.titleSmall)
-                            Text("${state.finance.accounts.size} rekening aktif (Pribadi, Bisnis, Investasi)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
-            item {
-                LedgerCard(onClick = onOpenManageCategories, modifier = Modifier.testTag("settings_manage_categories")) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconCircleBadge(
-                            icon = Icons.Outlined.Category,
-                            tint = MaterialTheme.colorScheme.primary,
-                            containerColor = MaterialTheme.colorScheme.primaryContainer
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Kelola Kategori Custom", style = MaterialTheme.typography.titleSmall)
-                            Text("${state.finance.categories.size} kategori (Pemasukan, Pengeluaran, Investasi)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
-
-            // Modul Keuangan (Optional toggles, Payday Cycle, Starter Template)
-            item { SectionHeader(title = "Modul Keuangan") }
-            item {
-                LedgerCard {
+                val activeModules = listOfNotNull(
+                    if (prefs.modulePulsaEnabled) "Pulsa" else null,
+                    if (prefs.moduleInvestmentsEnabled) "Investasi" else null,
+                    if (prefs.moduleSocialEnabled) "Sosial" else null
+                )
+                SettingsAccordionGroup(
+                    icon = Icons.Outlined.AccountBalanceWallet,
+                    title = "Keuangan & Modul",
+                    subtitle = "${state.finance.accounts.size} rekening • ${state.finance.categories.size} kategori • Siklus tgl ${prefs.paydayCycleStartDay}" +
+                        if (activeModules.isNotEmpty()) " (${activeModules.joinToString(", ")})" else "",
+                    expanded = expandedKey == "finance",
+                    onToggle = { toggleSection("finance") },
+                    testTag = "settings_group_finance"
+                ) {
+                    SettingsActionRow(
+                        icon = Icons.Outlined.AccountBalanceWallet,
+                        title = "Kelola Rekening / Dompet",
+                        subtitle = "${state.finance.accounts.size} rekening aktif",
+                        onClick = onOpenManageAccounts,
+                        testTag = "settings_manage_accounts"
+                    )
+                    SettingsDivider()
+                    SettingsActionRow(
+                        icon = Icons.Outlined.Category,
+                        title = "Kelola Kategori Custom",
+                        subtitle = "${state.finance.categories.size} kategori tersedia",
+                        onClick = onOpenManageCategories,
+                        testTag = "settings_manage_categories"
+                    )
+                    SettingsDivider()
                     SettingSwitchRow(
-                        title = "Aktifkan Modul Bisnis Pulsa",
-                        subtitle = "Tampilkan tab Bisnis Pulsa, rekening Bisnis & saldo bisnis di Home (data tetap aman saat OFF)",
+                        title = "Modul Bisnis Pulsa",
+                        subtitle = "Tab Bisnis Pulsa & saldo bisnis (data aman saat OFF)",
                         checked = prefs.modulePulsaEnabled,
                         onCheckedChange = { vm.setModulePulsaEnabled(it) }
                     )
+                    SettingsDivider()
                     SettingSwitchRow(
-                        title = "Aktifkan Modul Investasi",
-                        subtitle = "Tampilkan tab Investasi, rekening Investasi & nilai pasar di Home (data tetap aman saat OFF)",
+                        title = "Modul Investasi",
+                        subtitle = "Tab Investasi & portofolio (data aman saat OFF)",
                         checked = prefs.moduleInvestmentsEnabled,
                         onCheckedChange = { vm.setModuleInvestmentsEnabled(it) }
                     )
+                    SettingsDivider()
                     SettingSwitchRow(
-                        title = "Aktifkan Modul Sosial & Momen",
-                        subtitle = "Tampilkan tab Sosial di navigasi bawah untuk chat teman, split bill & momen harian",
+                        title = "Modul Sosial & Momen",
+                        subtitle = "Tab Sosial, chat teman, split bill & momen harian",
                         checked = prefs.moduleSocialEnabled,
                         onCheckedChange = { vm.setModuleSocialEnabled(it) }
                     )
-                    Spacer(Modifier.height(10.dp))
-                    Text("Tanggal Mulai Siklus Bulanan", style = MaterialTheme.typography.titleSmall)
+                    SettingsDivider()
+                    SettingSwitchRow(
+                        title = "Target Tabungan & Batas Anggaran",
+                        subtitle = "Progress tabungan & limit per kategori",
+                        checked = prefs.goalsBudgetEnabled,
+                        onCheckedChange = { vm.setGoalsBudgetEnabled(it) }
+                    )
+                    if (prefs.goalsBudgetEnabled) {
+                        TextButton(
+                            onClick = onOpenGoalsBudgets,
+                            modifier = Modifier.testTag("settings_open_goals_btn")
+                        ) { Text("Kelola Tabungan & Anggaran →") }
+                    }
+                    SettingsDivider()
+                    SettingSwitchRow(
+                        title = "Pengingat Tagihan Rutin (H-3)",
+                        subtitle = "Kartu pengingat & notifikasi harian",
+                        checked = prefs.recurringBillsEnabled,
+                        onCheckedChange = {
+                            if (it) ensureNotificationPermission()
+                            vm.setRecurringBillsEnabled(it)
+                        }
+                    )
+                    if (prefs.recurringBillsEnabled) {
+                        TextButton(
+                            onClick = onOpenRecurringBills,
+                            modifier = Modifier.testTag("settings_open_bills_btn")
+                        ) { Text("Kelola Tagihan Rutin →") }
+                    }
+                    SettingsDivider()
+                    SettingSwitchRow(
+                        title = "Kalkulator Target Beli (Wishlist)",
+                        subtitle = "Hitung estimasi tanggal nabung barang",
+                        checked = prefs.wishlistCalcEnabled,
+                        onCheckedChange = { vm.setWishlistCalcEnabled(it) }
+                    )
+                    if (prefs.wishlistCalcEnabled) {
+                        TextButton(
+                            onClick = { showWishlistCalc = true },
+                            modifier = Modifier.testTag("settings_open_wishlist_btn")
+                        ) { Text("Buka Kalkulator Wishlist →") }
+                    }
+                    SettingsDivider()
+                    Text("Tanggal Mulai Siklus Bulanan", style = MaterialTheme.typography.labelLarge)
                     Text(
-                        text = if (prefs.paydayCycleStartDay == 1) "Default: setiap tanggal 1 (bulan kalender)."
-                        else "Aktif: setiap tanggal ${prefs.paydayCycleStartDay} (mempengaruhi Laporan, Anggaran & Widget Saldo Harian).",
+                        text = if (prefs.paydayCycleStartDay == 1) "Default: tanggal 1 (bulan kalender)."
+                        else "Aktif: setiap tanggal ${prefs.paydayCycleStartDay}.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -415,7 +490,7 @@ fun SettingsScreen(
                             modifier = Modifier.testTag("settings_cycle_day_custom")
                         )
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
                     FilledTonalButton(
                         onClick = { vm.loadQuickStarterTemplates() },
                         modifier = Modifier.fillMaxWidth().testTag("settings_load_templates_btn")
@@ -425,10 +500,22 @@ fun SettingsScreen(
                 }
             }
 
-            // Security (PIN / Biometric)
-            item { SectionHeader(title = "Keamanan Aplikasi") }
+            // 3. Keamanan & Privasi
             item {
-                LedgerCard {
+                val lockCount = listOf(prefs.lockInvestments, prefs.lockDebts, prefs.lockJournal).count { it }
+                val secSummary = buildString {
+                    append(if (prefs.isAppLockEnabled && prefs.pinHash.isNotBlank()) "PIN aktif" else "Tanpa PIN")
+                    if (prefs.isBiometricEnabled) append(" • Biometrik")
+                    if (lockCount > 0) append(" • $lockCount modul terkunci")
+                }
+                SettingsAccordionGroup(
+                    icon = Icons.Outlined.Lock,
+                    title = "Keamanan & Privasi",
+                    subtitle = secSummary,
+                    expanded = expandedKey == "security",
+                    onToggle = { toggleSection("security") },
+                    testTag = "settings_group_security"
+                ) {
                     SettingSwitchRow(
                         title = "Kunci Aplikasi (PIN 6 Digit)",
                         subtitle = if (prefs.pinHash.isNotBlank()) "PIN ter-hash aktif di perangkat" else "Belum ada PIN yang diatur",
@@ -438,7 +525,7 @@ fun SettingsScreen(
                             else vm.setAppLockEnabled(enabled)
                         }
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton(onClick = { newPin = ""; showPinDialog = true }) {
                             Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -451,27 +538,70 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    SettingsDivider()
                     val bioReady = BiometricAuthHelper.canAuthenticate(context)
                     SettingSwitchRow(
                         title = "Sidik Jari / Biometrik",
-                        subtitle = if (bioReady) "Tersedia di perangkat ini" else "Sensor biometrik belum aktif / tidak tersedia",
+                        subtitle = if (bioReady) "Tersedia di perangkat ini" else "Sensor belum aktif / tidak tersedia",
                         checked = prefs.isBiometricEnabled,
                         onCheckedChange = { vm.setBiometricEnabled(it) }
+                    )
+                    SettingsDivider()
+                    Text("Kunci per Modul Sensitif", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(2.dp))
+                    SettingSwitchRow(
+                        title = "Kunci Modul Investasi",
+                        subtitle = "Verifikasi PIN/Biometrik saat dibuka",
+                        checked = prefs.lockInvestments,
+                        onCheckedChange = { enabled ->
+                            if (enabled && prefs.pinHash.isBlank()) showPinDialog = true
+                            else vm.setLockInvestments(enabled)
+                        }
+                    )
+                    SettingSwitchRow(
+                        title = "Kunci Modul Hutang / Piutang",
+                        subtitle = "Verifikasi PIN/Biometrik saat dibuka",
+                        checked = prefs.lockDebts,
+                        onCheckedChange = { enabled ->
+                            if (enabled && prefs.pinHash.isBlank()) showPinDialog = true
+                            else vm.setLockDebts(enabled)
+                        }
+                    )
+                    SettingSwitchRow(
+                        title = "Kunci Modul Jurnal",
+                        subtitle = "Verifikasi PIN/Biometrik saat dibuka",
+                        checked = prefs.lockJournal,
+                        onCheckedChange = { enabled ->
+                            if (enabled && prefs.pinHash.isBlank()) showPinDialog = true
+                            else vm.setLockJournal(enabled)
+                        }
                     )
                 }
             }
 
-            // Local JSON Backup & Restore
-            item { SectionHeader(title = "Backup & Restore JSON Lokal") }
+            // 4. Backup & Data
             item {
-                LedgerCard {
+                val backupSummary = when {
+                    prefs.autoBackupMode == "DAILY" -> "Auto-Backup Harian"
+                    prefs.autoBackupMode == "WEEKLY" -> "Auto-Backup Mingguan"
+                    prefs.lastBackupAt > 0L -> "Backup: ${formatDateTime(prefs.lastBackupAt)}"
+                    else -> "JSON Lokal • Belum pernah backup"
+                }
+                SettingsAccordionGroup(
+                    icon = Icons.Outlined.Backup,
+                    title = "Backup & Data",
+                    subtitle = backupSummary,
+                    expanded = expandedKey == "backup",
+                    onToggle = { toggleSection("backup") },
+                    testTag = "settings_group_backup"
+                ) {
                     Text(
-                        text = if (prefs.lastBackupAt > 0L) "Backup terakhir: ${formatDateTime(prefs.lastBackupAt)}" else "Belum pernah backup manual ke JSON.",
+                        text = if (prefs.lastBackupAt > 0L) "Backup terakhir: ${formatDateTime(prefs.lastBackupAt)}"
+                        else "Belum pernah backup manual ke JSON.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = { exportLauncher.launch("lifeledger_backup.json") },
@@ -479,7 +609,7 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Outlined.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Backup JSON")
+                            Text("Export")
                         }
                         OutlinedButton(
                             onClick = { restoreLauncher.launch(arrayOf("application/json", "*/*")) },
@@ -487,11 +617,17 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Restore")
+                            Text("Import")
                         }
                     }
+                    SettingsDivider()
+                    SettingSwitchRow(
+                        title = "Backup via Share Sheet",
+                        subtitle = "Tampilkan tombol kirim JSON ke Telegram/Drive",
+                        checked = prefs.backupShareSheetEnabled,
+                        onCheckedChange = { vm.setBackupShareSheetEnabled(it) }
+                    )
                     if (prefs.backupShareSheetEnabled) {
-                        Spacer(Modifier.height(8.dp))
                         FilledTonalButton(
                             onClick = { vm.shareBackupJson(context) },
                             modifier = Modifier.fillMaxWidth().testTag("settings_share_backup_btn")
@@ -501,14 +637,14 @@ fun SettingsScreen(
                             Text("Kirim Backup JSON")
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
-                    Text("Auto-Backup Lokal Terjadwal", style = MaterialTheme.typography.titleSmall)
+                    SettingsDivider()
+                    Text("Auto-Backup Lokal Terjadwal", style = MaterialTheme.typography.labelLarge)
                     Text(
-                        text = "Menyimpan JSON otomatis ke folder Download/LifeLedger.",
+                        text = "Otomatis ke folder Download/LifeLedger.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(
                             "OFF" to "Nonaktif",
@@ -524,122 +660,29 @@ fun SettingsScreen(
                         }
                     }
                     if (prefs.lastAutoBackupAt > 0L) {
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Auto-backup terakhir: ${formatDateTime(prefs.lastAutoBackupAt)}" +
+                            text = "Terakhir: ${formatDateTime(prefs.lastAutoBackupAt)}" +
                                 if (prefs.lastAutoBackupPath.isNotBlank()) " (${prefs.lastAutoBackupPath})" else "",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Spacer(Modifier.height(14.dp))
+                    SettingsDivider()
                     OutlinedButton(
                         onClick = { freshStartStep = 1 },
                         modifier = Modifier.fillMaxWidth().testTag("settings_fresh_start_btn"),
-                        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                        colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = MaterialTheme.colorScheme.error
-                        )
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
                     ) {
                         Text("Hapus Semua Data (Fresh Start)")
                     }
                 }
             }
 
-            // Optional Phase 5 Modules & Per-Module Locks
-            item { SectionHeader(title = "Modul Opsional & Kunci Modul") }
-            item {
-                LedgerCard {
-                    SettingSwitchRow(
-                        title = "Target Tabungan & Batas Anggaran",
-                        subtitle = "Progress tabungan & limit pengeluaran per kategori",
-                        checked = prefs.goalsBudgetEnabled,
-                        onCheckedChange = { vm.setGoalsBudgetEnabled(it) }
-                    )
-                    if (prefs.goalsBudgetEnabled) {
-                        OutlinedButton(
-                            onClick = onOpenGoalsBudgets,
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("settings_open_goals_btn")
-                        ) { Text("Kelola Tabungan & Anggaran") }
-                    }
-                    SettingSwitchRow(
-                        title = "Pengingat Tagihan Rutin (H-3)",
-                        subtitle = "Kartu pengingat di Home & notifikasi lokal harian",
-                        checked = prefs.recurringBillsEnabled,
-                        onCheckedChange = {
-                            if (it) ensureNotificationPermission()
-                            vm.setRecurringBillsEnabled(it)
-                        }
-                    )
-                    if (prefs.recurringBillsEnabled) {
-                        OutlinedButton(
-                            onClick = onOpenRecurringBills,
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("settings_open_bills_btn")
-                        ) { Text("Kelola Tagihan Rutin") }
-                    }
-                    SettingSwitchRow(
-                        title = "Widget Minimalis 1 Baris (Hemat Baterai)",
-                        subtitle = "Saldo ringkas tipis + tombol \"+\" cepat di homescreen",
-                        checked = prefs.minimalWidgetEnabled,
-                        onCheckedChange = { vm.setMinimalWidgetEnabled(it) }
-                    )
-                    SettingSwitchRow(
-                        title = "Kalkulator Target Beli Barang (Wishlist)",
-                        subtitle = "Hitung estimasi tanggal nabung tanpa ganggu uang bisnis",
-                        checked = prefs.wishlistCalcEnabled,
-                        onCheckedChange = { vm.setWishlistCalcEnabled(it) }
-                    )
-                    if (prefs.wishlistCalcEnabled) {
-                        OutlinedButton(
-                            onClick = { showWishlistCalc = true },
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("settings_open_wishlist_btn")
-                        ) { Text("Buka Kalkulator Wishlist") }
-                    }
-                    SettingSwitchRow(
-                        title = "Backup & Restore via Share Sheet",
-                        subtitle = "Tampilkan tombol Kirim Backup JSON ke Telegram/Drive",
-                        checked = prefs.backupShareSheetEnabled,
-                        onCheckedChange = { vm.setBackupShareSheetEnabled(it) }
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text("Kunci Terpisah per Modul Sensitif", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = "Membutuhkan PIN 6 digit (bisa dipadukan dengan sidik jari).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    SettingSwitchRow(
-                        title = "Kunci Modul Investasi",
-                        subtitle = "Tanya PIN/Biometrik saat membuka tab Investasi",
-                        checked = prefs.lockInvestments,
-                        onCheckedChange = { enabled ->
-                            if (enabled && prefs.pinHash.isBlank()) showPinDialog = true
-                            else vm.setLockInvestments(enabled)
-                        }
-                    )
-                    SettingSwitchRow(
-                        title = "Kunci Modul Hutang / Piutang",
-                        subtitle = "Tanya PIN/Biometrik saat membuka tab Hutang/Piutang",
-                        checked = prefs.lockDebts,
-                        onCheckedChange = { enabled ->
-                            if (enabled && prefs.pinHash.isBlank()) showPinDialog = true
-                            else vm.setLockDebts(enabled)
-                        }
-                    )
-                    SettingSwitchRow(
-                        title = "Kunci Modul Jurnal",
-                        subtitle = "Tanya PIN/Biometrik saat membuka tab Jurnal",
-                        checked = prefs.lockJournal,
-                        onCheckedChange = { enabled ->
-                            if (enabled && prefs.pinHash.isBlank()) showPinDialog = true
-                            else vm.setLockJournal(enabled)
-                        }
-                    )
-                }
-            }
-
-            // Automation (Opt-in Notification Listener, Default OFF)
-            item { SectionHeader(title = "Otomasi (Opsional)") }
+            // 5. Notifikasi & Widget
             item {
                 val hasNotifAccess = remember(prefs.notifAutoDetectEnabled) {
                     BankNotificationListenerService.isNotificationAccessGranted(context)
@@ -651,93 +694,39 @@ fun SettingsScreen(
                         .filter { it.isNotEmpty() }
                         .toSet()
                 }
-                LedgerCard {
+                val reminderCount = listOf(
+                    prefs.scheduleReminderEnabled,
+                    prefs.habitReminderEnabled,
+                    prefs.journalReminderEnabled,
+                    prefs.dailySummaryNotifEnabled,
+                    prefs.nightTxReminderEnabled
+                ).count { it }
+                SettingsAccordionGroup(
+                    icon = Icons.Outlined.Notifications,
+                    title = "Notifikasi & Widget",
+                    subtitle = "$reminderCount pengingat aktif" +
+                        if (prefs.notifAutoDetectEnabled) " • Deteksi tx ON" else "",
+                    expanded = expandedKey == "notifications",
+                    onToggle = { toggleSection("notifications") },
+                    testTag = "settings_group_notifications"
+                ) {
                     SettingSwitchRow(
-                        title = "Deteksi Transaksi dari Notifikasi",
-                        subtitle = "Default nonaktif. Membaca notifikasi bank/e-wallet terpilih menjadi Draf Transaksi untuk ditinjau.",
-                        checked = prefs.notifAutoDetectEnabled,
-                        onCheckedChange = { enabled ->
-                            if (enabled) ensureNotificationPermission()
-                            vm.setNotifAutoDetectEnabled(enabled)
-                        }
+                        title = "Widget Minimalis 1 Baris",
+                        subtitle = "Saldo ringkas + tombol \"+\" cepat di homescreen",
+                        checked = prefs.minimalWidgetEnabled,
+                        onCheckedChange = { vm.setMinimalWidgetEnabled(it) }
                     )
-                    if (prefs.notifAutoDetectEnabled) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = if (hasNotifAccess) "Status akses notifikasi: Aktif"
-                            else "Status akses notifikasi: Belum diizinkan di Pengaturan Android",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (hasNotifAccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                    )
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("settings_open_notif_access_btn")
-                        ) { Text("Buka Izin Akses Notifikasi") }
-                        Spacer(Modifier.height(10.dp))
-                        Text("Aplikasi Bank / E-Wallet yang Dipantau", style = MaterialTheme.typography.labelMedium)
-                        Spacer(Modifier.height(6.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            NotificationTxParser.supportedApps.forEach { bank ->
-                                val isChecked = bank.packageName in selectedPkgs
-                                FilterChip(
-                                    selected = isChecked,
-                                    onClick = {
-                                        val next = if (isChecked) selectedPkgs - bank.packageName else selectedPkgs + bank.packageName
-                                        vm.setNotifAllowedPackagesCsv(next.joinToString(","))
-                                    },
-                                    label = { Text(bank.label) }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Widget & Notifications Framework
-            item { SectionHeader(title = "Widget & Notifikasi Lokal") }
-            item {
-                LedgerCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconCircleBadge(
-                            icon = Icons.Outlined.Widgets,
-                            tint = MaterialTheme.colorScheme.primary,
-                            containerColor = MaterialTheme.colorScheme.primaryContainer
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Homescreen Widget (Siap Glance)", style = MaterialTheme.typography.titleSmall)
-                            Text("Tambahkan widget LifeLedger dari layar utama Android.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
                     SettingSwitchRow(
-                        title = "Sembunyikan saldo di Widget",
+                        title = "Sembunyikan Saldo di Widget",
                         subtitle = "Privasi ekstra di layar utama",
                         checked = prefs.widgetMaskBalances,
                         onCheckedChange = { vm.setWidgetMaskBalances(it) }
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Kanal Pengingat Lokal", style = MaterialTheme.typography.titleSmall)
-                    }
-                    Spacer(Modifier.height(6.dp))
+                    SettingsDivider()
+                    Text("Pengingat Lokal", style = MaterialTheme.typography.labelLarge)
                     SettingSwitchRow(
                         title = "Pengingat Jadwal",
-                        subtitle = "Kanal notifikasi aktif",
+                        subtitle = "Kanal notifikasi jadwal",
                         checked = prefs.scheduleReminderEnabled,
                         onCheckedChange = {
                             if (it) ensureNotificationPermission()
@@ -763,8 +752,8 @@ fun SettingsScreen(
                         }
                     )
                     SettingSwitchRow(
-                        title = "Notifikasi Rekap Harian (21:00)",
-                        subtitle = "Ringkasan keuangan, laba pulsa, habit & mood malam",
+                        title = "Rekap Harian (21:00)",
+                        subtitle = "Ringkasan keuangan, habit & mood malam",
                         checked = prefs.dailySummaryNotifEnabled,
                         onCheckedChange = {
                             if (it) ensureNotificationPermission()
@@ -772,8 +761,8 @@ fun SettingsScreen(
                         }
                     )
                     SettingSwitchRow(
-                        title = "Pengingat Pintar Catat Pengeluaran Malam",
-                        subtitle = "Aktif pukul ${prefs.nightTxReminderTime} — hanya muncul jika belum ada transaksi hari ini",
+                        title = "Pengingat Catat Malam",
+                        subtitle = "Pukul ${prefs.nightTxReminderTime} jika belum ada transaksi",
                         checked = prefs.nightTxReminderEnabled,
                         onCheckedChange = {
                             if (it) ensureNotificationPermission()
@@ -781,20 +770,71 @@ fun SettingsScreen(
                         }
                     )
                     if (prefs.nightTxReminderEnabled) {
-                        OutlinedButton(
+                        TextButton(
                             onClick = {
                                 nightTimeDraft = prefs.nightTxReminderTime
                                 showNightTimeDialog = true
                             },
-                            modifier = Modifier.fillMaxWidth().testTag("settings_night_reminder_time_btn")
+                            modifier = Modifier.testTag("settings_night_reminder_time_btn")
                         ) { Text("Ubah Jam Pengingat (${prefs.nightTxReminderTime})") }
+                    }
+                    SettingsDivider()
+                    SettingSwitchRow(
+                        title = "Deteksi Transaksi dari Notifikasi",
+                        subtitle = "Membaca notif bank/e-wallet terpilih menjadi draf",
+                        checked = prefs.notifAutoDetectEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled) ensureNotificationPermission()
+                            vm.setNotifAutoDetectEnabled(enabled)
+                        }
+                    )
+                    if (prefs.notifAutoDetectEnabled) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = if (hasNotifAccess) "Akses notifikasi: Aktif"
+                            else "Akses notifikasi: Belum diizinkan di Android",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (hasNotifAccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("settings_open_notif_access_btn")
+                        ) { Text("Buka Izin Akses Notifikasi") }
+                        Spacer(Modifier.height(8.dp))
+                        Text("Aplikasi Bank / E-Wallet", style = MaterialTheme.typography.labelMedium)
+                        Spacer(Modifier.height(4.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            NotificationTxParser.supportedApps.forEach { bank ->
+                                val isChecked = bank.packageName in selectedPkgs
+                                FilterChip(
+                                    selected = isChecked,
+                                    onClick = {
+                                        val next = if (isChecked) selectedPkgs - bank.packageName else selectedPkgs + bank.packageName
+                                        vm.setNotifAllowedPackagesCsv(next.joinToString(","))
+                                    },
+                                    label = { Text(bank.label) }
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            // App Version Footer (tap 7x consecutively to open hidden dev menu ONLY for allowed developer/debug builds)
+            // Hidden 7-tap developer debug version footer
             item {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -811,7 +851,7 @@ fun SettingsScreen(
                                 }
                             }
                         }
-                        .padding(vertical = 14.dp, horizontal = 12.dp)
+                        .padding(vertical = 12.dp, horizontal = 12.dp)
                         .testTag("settings_version_footer"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -948,9 +988,7 @@ fun SettingsScreen(
             confirmButton = {
                 Button(
                     onClick = { freshStartStep = 2 },
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error
-                    ),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.testTag("fresh_start_step1_confirm")
                 ) { Text("Lanjutkan") }
             },
@@ -973,9 +1011,7 @@ fun SettingsScreen(
                         freshStartStep = 0
                         vm.performFreshStart()
                     },
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error
-                    ),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.testTag("fresh_start_step2_confirm")
                 ) { Text("Ya, Hapus Semua") }
             },
@@ -994,11 +1030,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.BugReport,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+                    Icon(Icons.Outlined.BugReport, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Text("Menu Debug Developer")
                 }
             },
@@ -1012,39 +1044,27 @@ fun SettingsScreen(
                     FilledTonalButton(
                         onClick = { vm.debugAddXp(100L) },
                         modifier = Modifier.fillMaxWidth().testTag("dev_debug_add_xp_btn")
-                    ) {
-                        Text("+100 XP")
-                    }
+                    ) { Text("+100 XP") }
                     FilledTonalButton(
                         onClick = { vm.debugAddCoins(100L) },
                         modifier = Modifier.fillMaxWidth().testTag("dev_debug_add_coins_btn")
-                    ) {
-                        Text("+100 Koin")
-                    }
+                    ) { Text("+100 Koin") }
                     FilledTonalButton(
                         onClick = { vm.debugAddStreakFreeze() },
                         modifier = Modifier.fillMaxWidth().testTag("dev_debug_add_freeze_btn")
-                    ) {
-                        Text("+1 Streak Freeze")
-                    }
+                    ) { Text("+1 Streak Freeze") }
                     OutlinedButton(
                         onClick = { vm.debugResetDailyMissions() },
                         modifier = Modifier.fillMaxWidth().testTag("dev_debug_reset_missions_btn")
-                    ) {
-                        Text("Reset Misi Harian")
-                    }
+                    ) { Text("Reset Misi Harian") }
                     OutlinedButton(
                         onClick = { vm.debugSimulateMissedDay() },
                         modifier = Modifier.fillMaxWidth().testTag("dev_debug_simulate_missed_day_btn")
-                    ) {
-                        Text("Simulasikan Hari Terlewat")
-                    }
+                    ) { Text("Simulasikan Hari Terlewat") }
                     OutlinedButton(
                         onClick = { vm.checkForAppUpdate(manual = true) },
                         modifier = Modifier.fillMaxWidth().testTag("dev_debug_check_update_btn")
-                    ) {
-                        Text("Cek Update Manual")
-                    }
+                    ) { Text("Cek Update Manual") }
                 }
             },
             confirmButton = {
@@ -1052,6 +1072,135 @@ fun SettingsScreen(
             }
         )
     }
+}
+
+@Composable
+private fun SettingsAccordionGroup(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    testTag: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "accordion_arrow"
+    )
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (expanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
+        ),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .testTag(testTag),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                IconCircleBadge(
+                    icon = icon,
+                    tint = MaterialTheme.colorScheme.primary,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                    size = 40.dp,
+                    iconSize = 20.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Outlined.ExpandMore,
+                    contentDescription = if (expanded) "Tutup $title" else "Buka $title",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.rotate(rotation)
+                )
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                ) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    )
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun SettingsDivider() {
+    HorizontalDivider(
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+        modifier = Modifier.padding(vertical = 10.dp)
+    )
 }
 
 @Composable

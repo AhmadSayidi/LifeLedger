@@ -45,7 +45,7 @@ import com.example.ui.theme.LocalSemanticColors
 fun LedgerCard(
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLowest,
-    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.52f),
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f),
     contentPadding: PaddingValues = PaddingValues(18.dp),
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
@@ -57,8 +57,8 @@ fun LedgerCard(
             shape = MaterialTheme.shapes.large,
             color = containerColor,
             border = BorderStroke(1.dp, borderColor),
-            tonalElevation = 1.dp,
-            shadowElevation = 2.dp
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp
         ) {
             Column(modifier = Modifier.padding(contentPadding), content = content)
         }
@@ -68,8 +68,8 @@ fun LedgerCard(
             shape = MaterialTheme.shapes.large,
             color = containerColor,
             border = BorderStroke(1.dp, borderColor),
-            tonalElevation = 1.dp,
-            shadowElevation = 2.dp
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp
         ) {
             Column(modifier = Modifier.padding(contentPadding), content = content)
         }

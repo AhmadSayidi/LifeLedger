@@ -1,5 +1,6 @@
 package com.example.ui.activity
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -53,7 +54,8 @@ fun HabitMoodInsightsCard(
 
     LedgerCard(
         modifier = modifier.testTag("activity_insights_card"),
-        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f),
+        borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f),
         contentPadding = PaddingValues(14.dp)
     ) {
         Row(
@@ -136,7 +138,8 @@ fun HabitMoodInsightsCard(
         ) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surface,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                 modifier = Modifier.weight(1f)
             ) {
                 Column(modifier = Modifier.padding(10.dp)) {
@@ -162,7 +165,8 @@ fun HabitMoodInsightsCard(
 
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surface,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                 modifier = Modifier.weight(1f)
             ) {
                 Column(modifier = Modifier.padding(10.dp)) {

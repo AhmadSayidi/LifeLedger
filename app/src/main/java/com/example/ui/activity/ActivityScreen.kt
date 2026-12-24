@@ -284,7 +284,7 @@ private fun MoodTabContent(
                             } else {
                                 BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                             },
-                            tonalElevation = if (isSelected) 4.dp else 0.dp,
+                            tonalElevation = 0.dp,
                             modifier = Modifier
                                 .weight(1f)
                                 .padding(horizontal = 3.dp)

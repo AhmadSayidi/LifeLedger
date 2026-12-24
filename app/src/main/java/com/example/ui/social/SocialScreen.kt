@@ -160,6 +160,7 @@ fun SocialScreen(
     var nameDraft by remember { mutableStateOf("") }
     var pendingDeleteFriend by remember { mutableStateOf<RemoteFriendEntry?>(null) }
     var showCreateSplitBill by remember { mutableStateOf(false) }
+    var showPrivacyInfoDialog by remember { mutableStateOf(false) }
     var hasNotifPermission by remember {
         mutableStateOf(SocialNotificationHelper.canPostNotifications(context))
     }
@@ -250,7 +251,11 @@ fun SocialScreen(
     }
 
     Scaffold(
-        snackbarHost = { FastSwipeableSnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            if (!embeddedInTab) {
+                FastSwipeableSnackbarHost(snackbarHostState)
+            }
+        },
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = if (embeddedInTab) {
             androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0)
@@ -298,6 +303,16 @@ fun SocialScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        IconButton(
+                            onClick = { showPrivacyInfoDialog = true },
+                            modifier = Modifier.testTag("social_privacy_info_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Shield,
+                                contentDescription = "Info privasi data",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         if (socialState.isSignedIn) {
                             IconButton(
                                 onClick = onRefreshSocial,
@@ -317,39 +332,13 @@ fun SocialScreen(
                     }
                 }
 
-                // Privacy Guarantee Banner (always visible)
-                item {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Shield,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "Privasi terjaga: saldo, transaksi, hutang/piutang & omzet Bisnis Pulsa tetap 100% lokal. Hanya nama tampilan, level, XP, dan streak yang disinkronkan.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-                    }
-                }
-
                     // Notification permission reminder card (Android 13+)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission) {
                     item {
                         Surface(
                             shape = MaterialTheme.shapes.large,
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -383,7 +372,10 @@ fun SocialScreen(
                 if (!socialState.isSignedIn) {
                     // Guest / Offline mode card
                     item {
-                        LedgerCard(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)) {
+                        LedgerCard(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                        ) {
                             Column(
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                                 horizontalAlignment = Alignment.Start
@@ -478,185 +470,112 @@ fun SocialScreen(
                         }
                     }
                 } else {
-                    // Signed-In Profile Card
+                    // Compact Single-Row Signed-In Profile & Friend Code Header
                     item {
-                        val primary = MaterialTheme.colorScheme.primary
-                        val container = MaterialTheme.colorScheme.primaryContainer
+                        val offline = socialState.errorMessage != null
+                        val code = socialState.friendCode
                         Surface(
-                            shape = MaterialTheme.shapes.extraLarge,
-                            color = container,
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(
+                            Row(
                                 modifier = Modifier
-                                    .background(
-                                        Brush.linearGradient(
-                                            colors = listOf(primary.copy(alpha = 0.22f), container)
-                                        )
-                                    )
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .clip(CircleShape)
-                                            .background(primary),
-                                        contentAlignment = Alignment.Center
+                                    Text(
+                                        text = (socialState.displayName.firstOrNull() ?: 'L').uppercase(),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            text = (socialState.displayName.firstOrNull() ?: 'L').uppercase(),
-                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onPrimary
+                                            text = socialState.displayName.ifBlank { "Pengguna" },
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = socialState.displayName.ifBlank { "Pengguna LifeLedger" },
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            IconButton(
-                                                onClick = {
-                                                    nameDraft = socialState.displayName
-                                                    showEditNameDialog = true
-                                                },
-                                                modifier = Modifier.testTag("social_edit_name_button")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Edit,
-                                                    contentDescription = "Ubah nama tampilan",
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        }
-                                        if (socialState.email.isNotBlank()) {
-                                            Text(
-                                                text = socialState.email,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // Friend Code Box + Copy Button
-                                Surface(
-                                    shape = MaterialTheme.shapes.medium,
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column {
-                                            Text(
-                                                text = "Kode Teman Unik",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Text(
-                                                text = socialState.friendCode.ifBlank { "Menyiapkan..." },
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                        FilledTonalButton(
-                                            onClick = {
-                                                val code = socialState.friendCode
-                                                if (code.isNotBlank()) {
-                                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                    clipboard.setPrimaryClip(ClipData.newPlainText("Kode Teman LifeLedger", code))
-                                                    onShowToast("Kode teman $code disalin!")
-                                                }
-                                            },
-                                            enabled = socialState.friendCode.isNotBlank(),
-                                            modifier = Modifier.testTag("social_copy_code_button")
-                                        ) {
-                                            Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Salin")
-                                        }
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        StatusPill(
-                                            text = "LV ${localLevelInfo.level}",
-                                            textColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
+                                        Icon(
+                                            imageVector = if (offline) Icons.Outlined.CloudOff else Icons.Outlined.CloudDone,
+                                            contentDescription = if (offline) "Offline" else "Tersinkronisasi",
+                                            tint = if (offline) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp)
                                         )
-                                        StatusPill(
-                                            text = "${personalBest.xpThisWeek} XP mgg",
-                                            textColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
-                                        )
-                                        StatusPill(
-                                            text = "${gProfile.currentAppStreak}h streak",
-                                            textColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
-                                        )
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            signOutGoogleAccount(
-                                                credentialManager = credentialManager,
-                                                scope = scope,
-                                                onComplete = onSignedOut
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("social_signout_button")
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Keluar")
-                                    }
-                                }
-
-                                // Sync Status line
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    val offline = socialState.errorMessage != null
-                                    Icon(
-                                        imageVector = if (offline) Icons.Outlined.CloudOff else Icons.Outlined.CloudDone,
-                                        contentDescription = null,
-                                        tint = if (offline) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    val statusText = when {
-                                        socialState.isSyncing -> "Menyinkronkan ke cloud..."
-                                        socialState.errorMessage != null -> socialState.errorMessage
-                                        socialState.lastSyncedAtMillis > 0L ->
-                                            "Tersinkronisasi pukul ${formatTimeOnly(socialState.lastSyncedAtMillis)}"
-                                        else -> "Terhubung ke cloud"
                                     }
                                     Text(
-                                        text = statusText,
+                                        text = "${code.ifBlank { "LL-..." }} • LV ${localLevelInfo.level} • ${gProfile.currentAppStreak}h",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (offline) MaterialTheme.colorScheme.error
-                                        else MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (code.isNotBlank()) {
+                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            clipboard.setPrimaryClip(ClipData.newPlainText("Kode Teman LifeLedger", code))
+                                            onShowToast("Kode teman $code disalin!")
+                                        }
+                                    },
+                                    enabled = code.isNotBlank(),
+                                    modifier = Modifier.testTag("social_copy_code_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ContentCopy,
+                                        contentDescription = "Salin Kode Teman",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        nameDraft = socialState.displayName
+                                        showEditNameDialog = true
+                                    },
+                                    modifier = Modifier.testTag("social_edit_name_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = "Ubah nama tampilan",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        signOutGoogleAccount(
+                                            credentialManager = credentialManager,
+                                            scope = scope,
+                                            onComplete = onSignedOut
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("social_signout_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.Logout,
+                                        contentDescription = "Keluar akun",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -687,7 +606,7 @@ fun SocialScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Cari menggunakan Kode Teman (LL-XXXXXX), username, email, atau User ID. Chat & Split Bill hanya aktif setelah permintaan diterima kedua pihak.",
+                                text = "Cari lewat kode teman, username, atau email. Chat aktif setelah disetujui kedua pihak.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -700,8 +619,15 @@ fun SocialScreen(
                                 OutlinedTextField(
                                     value = friendQueryInput,
                                     onValueChange = { friendQueryInput = it.take(120) },
-                                    label = { Text("Kode / Username / Email / ID") },
-                                    placeholder = { Text("LL-XXXXXX atau nama") },
+                                    label = {
+                                        Text(
+                                            text = "Kode / Username / Email",
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    placeholder = { Text("LL-XXXXXX / nama") },
                                     singleLine = true,
                                     modifier = Modifier
                                         .weight(1f)
@@ -964,6 +890,48 @@ fun SocialScreen(
                 }
             }
         }
+    }
+
+    if (showPrivacyInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyInfoDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.Shield,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text("Privasi Data Terjaga") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Saldo, transaksi, hutang/piutang, investasi & omzet Bisnis Pulsa tetap 100% lokal di perangkatmu.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "Hanya nama tampilan, Kode Teman, level, XP, streak, serta konten sosial (chat, Split Bill & Momen Harian) yang disinkronkan.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (socialState.isSignedIn && socialState.lastSyncedAtMillis > 0L) {
+                        Text(
+                            text = "Sinkronisasi terakhir: ${formatTimeOnly(socialState.lastSyncedAtMillis)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showPrivacyInfoDialog = false },
+                    modifier = Modifier.testTag("social_privacy_info_ok_button")
+                ) {
+                    Text("Mengerti")
+                }
+            }
+        )
     }
 
     if (showEditNameDialog) {

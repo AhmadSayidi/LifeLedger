@@ -170,7 +170,9 @@ fun GamificationScreen(
                 // Hero Profile Banner
                 Surface(
                     shape = MaterialTheme.shapes.large,
-                    tonalElevation = 2.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)

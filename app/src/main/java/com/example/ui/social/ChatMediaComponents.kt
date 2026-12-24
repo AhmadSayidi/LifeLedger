@@ -225,10 +225,10 @@ fun ReactionChipsRow(
                 else MaterialTheme.colorScheme.surfaceContainerLowest,
                 border = BorderStroke(
                     1.dp,
-                    if (mine) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    if (mine) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                 ),
-                shadowElevation = 1.dp
+                shadowElevation = 0.dp
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),

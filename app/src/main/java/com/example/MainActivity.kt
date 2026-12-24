@@ -638,7 +638,12 @@ private fun LifeLedgerRootScaffold(
         val useRail = maxWidth >= 600.dp
 
         Scaffold(
-            snackbarHost = { FastSwipeableSnackbarHost(snackbarHostState) },
+            snackbarHost = {
+                FastSwipeableSnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+            },
             contentWindowInsets = WindowInsets.safeDrawing,
             containerColor = MaterialTheme.colorScheme.background,
             floatingActionButton = {

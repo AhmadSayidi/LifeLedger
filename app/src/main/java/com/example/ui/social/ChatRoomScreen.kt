@@ -312,8 +312,8 @@ fun ChatRoomScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Surface(
-                tonalElevation = 2.dp,
-                shadowElevation = 2.dp,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
                 color = MaterialTheme.colorScheme.surfaceContainerLowest
             ) {
                 // Clean header strictly without call/video call shortcuts
@@ -379,8 +379,8 @@ fun ChatRoomScreen(
         },
         bottomBar = {
             Surface(
-                tonalElevation = 4.dp,
-                shadowElevation = 6.dp,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
                 color = MaterialTheme.colorScheme.surfaceContainerLowest
             ) {
                 Column(
@@ -659,9 +659,9 @@ fun ChatRoomScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(24.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
-                            shadowElevation = 2.dp
+                            shadowElevation = 0.dp
                         ) {
                             Column(
                                 modifier = Modifier.padding(22.dp),
@@ -956,7 +956,8 @@ private fun ChatBubbleItem(
                         Surface(
                             shape = bubbleShape,
                             color = if (isMine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shadowElevation = 2.dp,
+                            border = if (!isMine) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)) else null,
+                            shadowElevation = 0.dp,
                             modifier = Modifier.widthIn(max = 268.dp)
                         ) {
                             Column(
@@ -1003,7 +1004,8 @@ private fun ChatBubbleItem(
                         Surface(
                             shape = bubbleShape,
                             color = if (isMine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shadowElevation = 1.dp,
+                            border = if (!isMine) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)) else null,
+                            shadowElevation = 0.dp,
                             modifier = Modifier.widthIn(max = 285.dp)
                         ) {
                             Column(
@@ -1133,7 +1135,7 @@ private fun ChatBubbleItem(
                         Surface(
                             shape = bubbleShape,
                             color = if (isMine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            tonalElevation = if (isMine) 1.dp else 0.dp,
+                            tonalElevation = 0.dp,
                             border = if (!isMine) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)) else null,
                             modifier = Modifier.widthIn(max = 285.dp)
                         ) {
