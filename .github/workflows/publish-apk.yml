@@ -131,12 +131,25 @@ jobs:
           npm install --no-save firebase-admin
           node -e '
             const fs = require("fs");
-            const admin = require("firebase-admin");
+            const { initializeApp, cert } = require("firebase-admin/app");
+            const { getFirestore, FieldValue } = require("firebase-admin/firestore");
             const serviceAccount = JSON.parse(process.env.FIREBASE_SA);
 
-            admin.initializeApp({
-              credential: admin.credential.cert(serviceAccount)
+            const app = initializeApp({
+              credential: cert(serviceAccount)
             });
+
+            let databaseId = null;
+            const cfgPath = "app/src/main/res/values/firebase_applet_config.xml";
+            if (fs.existsSync(cfgPath)) {
+              const cfg = fs.readFileSync(cfgPath, "utf8");
+              const dbMatch = cfg.match(/name="firestore_database_id"[^>]*>([^<]+)</);
+              if (dbMatch && dbMatch[1].trim() && dbMatch[1].trim() !== "(default)") {
+                databaseId = dbMatch[1].trim();
+              }
+            }
+
+            const db = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
 
             let latestVersionCode = parseInt(process.env.RUN_NUMBER, 10) || 1;
             let latestVersionName = "1.0." + latestVersionCode;
@@ -153,16 +166,16 @@ jobs:
               if (nameMatch) latestVersionName = nameMatch[1];
             }
 
-            admin.firestore().collection("app_config").doc("latest").set({
+            db.collection("app_config").doc("latest").set({
               latestVersionCode,
               latestVersionName,
               apkDownloadUrl: process.env.DIRECT_URL,
               releaseTag: process.env.RELEASE_TAG,
               releaseNotes: `Pembaruan terbaru LifeLedger (${process.env.RELEASE_TAG}).`,
               isForceUpdate: false,
-              updatedAt: admin.firestore.FieldValue.serverTimestamp()
+              updatedAt: FieldValue.serverTimestamp()
             }, { merge: true }).then(() => {
-              console.log(`Firestore app_config/latest updated to v${latestVersionName} (${latestVersionCode})`);
+              console.log(`Firestore (${databaseId || "(default)"}) app_config/latest updated to v${latestVersionName} (${latestVersionCode})`);
               process.exit(0);
             }).catch(err => {
               console.error(err);
