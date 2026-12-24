@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Book
@@ -287,6 +288,8 @@ private fun LifeLedgerRootScaffold(
     var financeSubTab by rememberSaveable { mutableIntStateOf(0) }
     var activitySubTab by rememberSaveable { mutableIntStateOf(0) }
     var socialInitialTab by rememberSaveable { mutableIntStateOf(0) }
+    val socialListState = rememberLazyListState()
+    var chatReturnOverlay by rememberSaveable { mutableStateOf(OverlayRoute.NONE) }
     var gamificationInitialTab by rememberSaveable { mutableIntStateOf(0) }
     var overlay by rememberSaveable { mutableStateOf(OverlayRoute.NONE) }
     var showGlobalSearch by remember { mutableStateOf(false) }
@@ -560,6 +563,7 @@ private fun LifeLedgerRootScaffold(
                 onUpdateDisplayName = { name -> vm.updateSocialDisplayName(name) },
                 onOpenChatWithFriend = { friend ->
                     if (vm.openChatWithFriend(friend)) {
+                        chatReturnOverlay = OverlayRoute.SOCIAL
                         overlay = OverlayRoute.CHAT_ROOM
                     }
                 },
@@ -570,16 +574,19 @@ private fun LifeLedgerRootScaffold(
                 onConfirmSplitBillPaid = { bill, pUid, accId -> vm.confirmSplitBillPaid(bill, pUid, accId) },
                 onShowToast = { msg -> vm.showInfoToast(msg) },
                 onBack = {
-                    socialInitialTab = 0
                     overlay = OverlayRoute.NONE
-                }
+                },
+                listState = socialListState,
+                selectedTabOverride = socialInitialTab,
+                onSelectedTabChange = { socialInitialTab = it }
             )
             return
         }
         OverlayRoute.CHAT_ROOM -> {
             val friend = activeChatFriend
             if (friend == null) {
-                overlay = OverlayRoute.SOCIAL
+                if (chatReturnOverlay == OverlayRoute.NONE) currentTab = MainTab.SOCIAL
+                overlay = chatReturnOverlay
                 return
             }
             ChatRoomScreen(
@@ -592,21 +599,25 @@ private fun LifeLedgerRootScaffold(
                 friendLastReadAtMillis = friendLastReadAtMillis,
                 snackbarHostState = snackbarHostState,
                 onSendText = { msg -> vm.sendChatText(friend.friendUid, msg) },
+                onSendSticker = { stickerId -> vm.sendChatSticker(friend.friendUid, stickerId) },
                 onSendImage = { uri, caption -> vm.sendChatImage(friend.friendUid, uri, caption) },
                 onSendVoiceNote = { file, dur -> vm.sendChatVoiceNote(friend.friendUid, file, dur) },
                 onToggleReaction = { msg, emoji -> vm.toggleChatMessageReaction(friend.friendUid, msg, emoji) },
+                onEditMessage = { msg, newText -> vm.editChatMessage(friend.friendUid, msg, newText) },
+                onDeleteMessage = { msg -> vm.deleteChatMessage(friend.friendUid, msg) },
                 onShareMood = { level, label, note -> vm.shareMoodInChat(friend.friendUid, level, label, note) },
                 onOpenCreateSplitBill = { showChatSplitBillDialog = true },
                 onOpenSplitBillsTab = {
                     vm.closeChat()
                     socialInitialTab = 2
-                    overlay = OverlayRoute.SOCIAL
+                    if (chatReturnOverlay == OverlayRoute.NONE) currentTab = MainTab.SOCIAL
+                    overlay = chatReturnOverlay
                 },
                 onShowToast = { msg -> vm.showInfoToast(msg) },
                 onBack = {
                     vm.closeChat()
-                    socialInitialTab = 1
-                    overlay = OverlayRoute.SOCIAL
+                    if (chatReturnOverlay == OverlayRoute.NONE) currentTab = MainTab.SOCIAL
+                    overlay = chatReturnOverlay
                 }
             )
             if (showChatSplitBillDialog && socialState.isSignedIn) {
@@ -967,6 +978,7 @@ private fun LifeLedgerRootScaffold(
                                 onUpdateDisplayName = { name -> vm.updateSocialDisplayName(name) },
                                 onOpenChatWithFriend = { friend ->
                                     if (vm.openChatWithFriend(friend)) {
+                                        chatReturnOverlay = OverlayRoute.NONE
                                         overlay = OverlayRoute.CHAT_ROOM
                                     }
                                 },
@@ -977,7 +989,10 @@ private fun LifeLedgerRootScaffold(
                                 onConfirmSplitBillPaid = { bill, pUid, accId -> vm.confirmSplitBillPaid(bill, pUid, accId) },
                                 onShowToast = { msg -> vm.showInfoToast(msg) },
                                 onBack = { currentTab = MainTab.HOME },
-                                embeddedInTab = true
+                                embeddedInTab = true,
+                                listState = socialListState,
+                                selectedTabOverride = socialInitialTab,
+                                onSelectedTabChange = { socialInitialTab = it }
                             )
                         }
                     }

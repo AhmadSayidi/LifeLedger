@@ -184,9 +184,13 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
                 SocialConstants.MSG_SPLIT_BILL -> "Split Bill: ${splitBillTitle ?: safeText}"
                 SocialConstants.MSG_IMAGE -> if (safeText.isNotBlank()) "📷 $safeText" else "📷 Foto"
                 SocialConstants.MSG_VOICE -> "🎤 Voice Note (${SocialMediaHelper.formatDurationMmSs(mediaDurationMs ?: 0L)})"
+                SocialConstants.MSG_STICKER -> {
+                    val sticker = ChatStickerPack.findById(safeText)
+                    if (sticker != null) "${sticker.emoji} Stiker: ${sticker.label}" else "Stiker"
+                }
                 else -> safeText
             }.take(300)
-            if (messageType == SocialConstants.MSG_TEXT && safeText.isEmpty()) {
+            if ((messageType == SocialConstants.MSG_TEXT || messageType == SocialConstants.MSG_STICKER) && safeText.isEmpty()) {
                 return Result.failure(IllegalArgumentException("Pesan tidak boleh kosong."))
             }
 
@@ -351,7 +355,100 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    // --- Private Close-Friends Daily Moments (BeReal-style) ---
+    suspend fun editChatMessage(
+        friendUid: String,
+        messageId: String,
+        newText: String,
+        isLatestMessage: Boolean = false
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
+        val cleanText = newText.trim().take(500)
+        if (cleanText.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Pesan tidak boleh kosong."))
+        }
+        val chatId = SocialConstants.buildChatId(uid, friendUid)
+        val path = "chats/$chatId/messages/$messageId"
+        return try {
+            val chatRef = db.collection("chats").document(chatId)
+            chatRef.collection("messages")
+                .document(messageId)
+                .update(
+                    mapOf(
+                        "text" to cleanText,
+                        "isEdited" to true,
+                        "editedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            if (isLatestMessage) {
+                runCatching {
+                    chatRef.update(
+                        mapOf(
+                            "lastMessageText" to cleanText.take(300),
+                            "lastMessageType" to SocialConstants.MSG_TEXT,
+                            "lastSenderUid" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteChatMessage(
+        friendUid: String,
+        messageId: String,
+        isLatestMessage: Boolean = false
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
+        val chatId = SocialConstants.buildChatId(uid, friendUid)
+        val path = "chats/$chatId/messages/$messageId"
+        return try {
+            val chatRef = db.collection("chats").document(chatId)
+            chatRef.collection("messages")
+                .document(messageId)
+                .update(
+                    mapOf(
+                        "text" to "",
+                        "isDeleted" to true,
+                        "deletedAt" to FieldValue.serverTimestamp(),
+                        "mediaUrl" to "",
+                        "mediaPath" to "",
+                        "mediaDurationMs" to 0L,
+                        "reactions" to emptyMap<String, String>()
+                    )
+                )
+                .await()
+            if (isLatestMessage) {
+                runCatching {
+                    chatRef.update(
+                        mapOf(
+                            "lastMessageText" to "Pesan telah dihapus",
+                            "lastMessageType" to SocialConstants.MSG_TEXT,
+                            "lastSenderUid" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Private Close-Friends Daily Moments / Stories (auto-expire after 24h) ---
     fun observeDailyMoments(uid: String): Flow<List<RemoteDailyMoment>> = flow {
         if (uid.isBlank()) {
             emit(emptyList())
@@ -363,7 +460,12 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
                 .whereArrayContains("visibleToUids", uid)
                 .snapshots()
                 .map { snapshot ->
+                    val cutoff = System.currentTimeMillis() - SocialConstants.STORY_TTL_MS
                     snapshot.documents.mapNotNull { doc -> parseDailyMoment(doc) }
+                        .filter { moment ->
+                            val createdMs = moment.createdAt?.toDate()?.time
+                            createdMs == null || createdMs >= cutoff
+                        }
                         .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 }
                 .catch { error ->
@@ -657,6 +759,10 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
                 mediaPath = data["mediaPath"] as? String,
                 mediaDurationMs = (data["mediaDurationMs"] as? Number)?.toLong(),
                 reactions = reactions,
+                isEdited = data["isEdited"] as? Boolean ?: false,
+                editedAt = data["editedAt"] as? com.google.firebase.Timestamp,
+                isDeleted = data["isDeleted"] as? Boolean ?: false,
+                deletedAt = data["deletedAt"] as? com.google.firebase.Timestamp,
                 createdAt = data["createdAt"] as? com.google.firebase.Timestamp
             )
         } catch (_: Exception) {

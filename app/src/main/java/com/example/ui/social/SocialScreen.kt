@@ -25,8 +25,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -144,7 +146,10 @@ fun SocialScreen(
     onConfirmSplitBillPaid: (RemoteSplitBill, String, Long?) -> Unit = { _, _, _ -> },
     onShowToast: (String) -> Unit,
     onBack: () -> Unit,
-    embeddedInTab: Boolean = false
+    embeddedInTab: Boolean = false,
+    listState: LazyListState = rememberLazyListState(),
+    selectedTabOverride: Int? = null,
+    onSelectedTabChange: ((Int) -> Unit)? = null
 ) {
     if (!embeddedInTab) {
         BackHandler { onBack() }
@@ -153,7 +158,16 @@ fun SocialScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
+    var localSelectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
+    val selectedTab = (selectedTabOverride ?: localSelectedTab).coerceIn(0, 2)
+    fun selectTab(tab: Int) {
+        val safe = tab.coerceIn(0, 2)
+        if (onSelectedTabChange != null) {
+            onSelectedTabChange(safe)
+        } else {
+            localSelectedTab = safe
+        }
+    }
     var isSigningIn by remember { mutableStateOf(false) }
     var friendQueryInput by remember { mutableStateOf("") }
     var showEditNameDialog by remember { mutableStateOf(false) }
@@ -270,6 +284,7 @@ fun SocialScreen(
             contentAlignment = Alignment.TopCenter
         ) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 680.dp),
@@ -582,12 +597,12 @@ fun SocialScreen(
                         }
                     }
 
-                    // Private BeReal-style Daily Moments section (visible strictly to author + accepted friends)
+                    // WhatsApp/Instagram-style 24h Status/Story horizontal avatar row
                     item {
                         DailyMomentsSection(
                             currentUid = socialState.uid,
                             moments = dailyMoments,
-                            acceptedFriendCount = acceptedFriends.size,
+                            acceptedFriendUids = socialState.acceptedRequestUids,
                             isUploading = isUploadingMoment,
                             uploadProgress = momentUploadProgress,
                             onPostMoment = onPostDailyMoment,
@@ -637,7 +652,7 @@ fun SocialScreen(
                                     onClick = {
                                         onSendFriendRequest(friendQueryInput.trim()) {
                                             friendQueryInput = ""
-                                            selectedTab = 1
+                                            selectTab(1)
                                         }
                                     },
                                     enabled = !socialState.isAddingFriend && friendQueryInput.trim().length >= 2,
@@ -664,14 +679,14 @@ fun SocialScreen(
                         TabRow(selectedTabIndex = selectedTab) {
                             Tab(
                                 selected = selectedTab == 0,
-                                onClick = { selectedTab = 0 },
+                                onClick = { selectTab(0) },
                                 modifier = Modifier.testTag("social_tab_leaderboard"),
                                 text = { Text("XP", maxLines = 1) },
                                 icon = { Icon(Icons.Outlined.EmojiEvents, contentDescription = null, modifier = Modifier.size(18.dp)) }
                             )
                             Tab(
                                 selected = selectedTab == 1,
-                                onClick = { selectedTab = 1 },
+                                onClick = { selectTab(1) },
                                 modifier = Modifier.testTag("social_tab_friends"),
                                 text = {
                                     Text(
@@ -700,7 +715,7 @@ fun SocialScreen(
                             )
                             Tab(
                                 selected = selectedTab == 2,
-                                onClick = { selectedTab = 2 },
+                                onClick = { selectTab(2) },
                                 modifier = Modifier.testTag("social_tab_split_bills"),
                                 text = { Text("Bill (${splitBills.size})", maxLines = 1) },
                                 icon = { Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp)) }
@@ -989,7 +1004,7 @@ fun SocialScreen(
             onSubmit = { title, subtotal, tax, method, participants ->
                 onCreateSplitBill(title, subtotal, tax, method, participants) {
                     showCreateSplitBill = false
-                    selectedTab = 2
+                    selectTab(2)
                 }
             },
             onDismiss = { showCreateSplitBill = false }

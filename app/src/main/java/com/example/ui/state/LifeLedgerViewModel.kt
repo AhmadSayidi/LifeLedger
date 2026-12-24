@@ -2215,6 +2215,54 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun sendChatSticker(friendUid: String, stickerId: String) = viewModelScope.launch {
+        val senderName = _socialState.value.displayName.ifBlank { "Pengguna" }
+        chatSplitRepo.sendChatMessage(
+            friendUid = friendUid,
+            senderName = senderName,
+            messageType = SocialConstants.MSG_STICKER,
+            text = stickerId
+        ).onFailure { err ->
+            val msg = friendlyFirestoreMessage(err)
+            _chatError.value = msg
+            _toastMessage.emit(msg)
+        }
+    }
+
+    fun editChatMessage(
+        friendUid: String,
+        message: RemoteChatMessage,
+        newText: String
+    ) = viewModelScope.launch {
+        val isLatest = _activeChatMessages.value.lastOrNull()?.messageId == message.messageId
+        chatSplitRepo.editChatMessage(
+            friendUid = friendUid,
+            messageId = message.messageId,
+            newText = newText,
+            isLatestMessage = isLatest
+        ).onSuccess {
+            _toastMessage.emit("Pesan diperbarui.")
+        }.onFailure { err ->
+            _toastMessage.emit(friendlyFirestoreMessage(err))
+        }
+    }
+
+    fun deleteChatMessage(
+        friendUid: String,
+        message: RemoteChatMessage
+    ) = viewModelScope.launch {
+        val isLatest = _activeChatMessages.value.lastOrNull()?.messageId == message.messageId
+        chatSplitRepo.deleteChatMessage(
+            friendUid = friendUid,
+            messageId = message.messageId,
+            isLatestMessage = isLatest
+        ).onSuccess {
+            _toastMessage.emit("Pesan telah dihapus.")
+        }.onFailure { err ->
+            _toastMessage.emit(friendlyFirestoreMessage(err))
+        }
+    }
+
     fun postDailyMoment(imageUri: android.net.Uri, caption: String, onSuccess: () -> Unit = {}) = viewModelScope.launch {
         val social = _socialState.value
         if (!social.isSignedIn || social.uid.isBlank()) {

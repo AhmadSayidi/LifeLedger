@@ -1,14 +1,20 @@
 package com.example.ui.social
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,24 +22,28 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AddReaction
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -44,7 +54,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,23 +69,67 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
-import com.example.core.util.formatTimeOnly
 import com.example.data.social.RemoteDailyMoment
+import com.example.data.social.SocialConstants
 import com.example.data.social.SocialMediaHelper
-import com.example.ui.components.LedgerCard
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+private const val STORY_PREFS_NAME = "lifeledger_story_prefs"
+private const val STORY_SEEN_KEY = "seen_story_keys"
+private const val STORY_AUTO_ADVANCE_MS = 6000
+
+private fun storySeenToken(moment: RemoteDailyMoment): String {
+    val ts = moment.createdAt?.toDate()?.time ?: 0L
+    return "${moment.momentId}_$ts"
+}
+
+private fun loadSeenStoryTokens(context: Context): Set<String> {
+    val prefs = context.getSharedPreferences(STORY_PREFS_NAME, Context.MODE_PRIVATE)
+    return prefs.getStringSet(STORY_SEEN_KEY, emptySet())?.toSet() ?: emptySet()
+}
+
+private fun saveSeenStoryTokens(context: Context, tokens: Set<String>) {
+    val prefs = context.getSharedPreferences(STORY_PREFS_NAME, Context.MODE_PRIVATE)
+    prefs.edit().putStringSet(STORY_SEEN_KEY, tokens.toList().takeLast(120).toSet()).apply()
+}
+
+private fun formatStoryRelativeTime(createdMs: Long?): String {
+    if (createdMs == null || createdMs <= 0L) return "Baru saja"
+    val diff = (System.currentTimeMillis() - createdMs).coerceAtLeast(0L)
+    val mins = TimeUnit.MILLISECONDS.toMinutes(diff)
+    val hours = TimeUnit.MILLISECONDS.toHours(diff)
+    return when {
+        mins < 1L -> "Baru saja"
+        mins < 60L -> "${mins} mnt lalu"
+        hours < 24L -> "${hours} jam lalu"
+        else -> "1 hari lalu"
+    }
+}
+
+private fun formatStoryRemainingLabel(createdMs: Long?): String {
+    if (createdMs == null || createdMs <= 0L) return "Aktif 24 jam"
+    val remainingMs = (SocialConstants.STORY_TTL_MS - (System.currentTimeMillis() - createdMs)).coerceAtLeast(0L)
+    val hours = TimeUnit.MILLISECONDS.toHours(remainingMs)
+    val mins = TimeUnit.MILLISECONDS.toMinutes(remainingMs)
+    return when {
+        hours >= 1L -> "Hilang dlm ${hours}j"
+        mins >= 1L -> "Hilang dlm ${mins}m"
+        else -> "Segera hilang"
+    }
+}
 
 @Composable
 fun DailyMomentsSection(
     currentUid: String,
     moments: List<RemoteDailyMoment>,
-    acceptedFriendCount: Int,
+    acceptedFriendUids: Set<String> = emptySet(),
     isUploading: Boolean,
     uploadProgress: Float,
     onPostMoment: (Uri, String, () -> Unit) -> Unit,
@@ -82,16 +138,52 @@ fun DailyMomentsSection(
     onShowToast: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val todayKey = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
-    val hasPostedToday = remember(moments, currentUid, todayKey) {
-        moments.any { it.authorUid == currentUid && it.dayKey == todayKey }
+    var seenTokens by remember(currentUid) { mutableStateOf(loadSeenStoryTokens(context)) }
+
+    // Filter strictly to active 24h stories from self & accepted friends
+    val activeStories = remember(moments, currentUid, acceptedFriendUids) {
+        val cutoff = System.currentTimeMillis() - SocialConstants.STORY_TTL_MS
+        moments.filter { m ->
+            val createdMs = m.createdAt?.toDate()?.time
+            val within24h = createdMs == null || createdMs >= cutoff
+            val allowedAuthor = m.authorUid == currentUid || acceptedFriendUids.isEmpty() || m.authorUid in acceptedFriendUids
+            within24h && allowedAuthor
+        }
+    }
+
+    val myStory = remember(activeStories, currentUid) {
+        activeStories.firstOrNull { it.authorUid == currentUid }
+    }
+    val friendStories = remember(activeStories, currentUid, seenTokens) {
+        activeStories
+            .filter { it.authorUid != currentUid }
+            .sortedWith(
+                compareBy<RemoteDailyMoment> { storySeenToken(it) in seenTokens }
+                    .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            )
+    }
+
+    val orderedViewerStories = remember(myStory, friendStories) {
+        buildList {
+            myStory?.let { add(it) }
+            addAll(friendStories)
+        }
     }
 
     var pendingUri by remember { mutableStateOf<Uri?>(null) }
     var captionDraft by remember { mutableStateOf("") }
     var cameraTempUri by remember { mutableStateOf<Uri?>(null) }
-    var previewMoment by remember { mutableStateOf<RemoteDailyMoment?>(null) }
+    var activeViewerIndex by remember { mutableStateOf<Int?>(null) }
     var showSourceDialog by remember { mutableStateOf(false) }
+
+    fun markStorySeen(moment: RemoteDailyMoment) {
+        val token = storySeenToken(moment)
+        if (token !in seenTokens) {
+            val next = seenTokens + token
+            seenTokens = next
+            saveSeenStoryTokens(context, next)
+        }
+    }
 
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -120,7 +212,7 @@ fun DailyMomentsSection(
             cameraTempUri = uri
             cameraLauncher.launch(uri)
         } else {
-            onShowToast("Izin kamera diperlukan untuk memotret Momen Harian.")
+            onShowToast("Izin kamera diperlukan untuk membuat Status.")
         }
     }
 
@@ -138,121 +230,89 @@ fun DailyMomentsSection(
         }
     }
 
-    LedgerCard(
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
-        contentPadding = PaddingValues(16.dp)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Momen Harian",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                )
-                Text(
-                    text = if (acceptedFriendCount > 0) {
-                        "Privat untuk $acceptedFriendCount teman dekat yang diterima"
-                    } else {
-                        "Privat khusus circle teman dekat"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            FilledTonalButton(
-                onClick = { showSourceDialog = true },
-                enabled = !isUploading,
-                modifier = Modifier.testTag("moments_post_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.CameraAlt,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(if (hasPostedToday) "Ganti" else "Bagikan")
-            }
+            Text(
+                text = "Status & Story",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = if (friendStories.isNotEmpty()) "${friendStories.size} aktif • 24 jam" else "Hilang dalam 24 jam",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
         if (isUploading) {
-            Spacer(Modifier.height(10.dp))
             LinearProgressIndicator(
                 progress = { uploadProgress.coerceIn(0.05f, 1f) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(5.dp)
+                    .height(4.dp)
                     .clip(RoundedCornerShape(999.dp))
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Mengompresi & mengunggah momen...",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
             )
         }
 
-        Spacer(Modifier.height(12.dp))
-
-        if (moments.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.CameraAlt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
+        ) {
+            // Item 1: Status Saya
+            item(key = "story_self") {
+                val hasMyStory = myStory != null
+                val myStorySeen = myStory?.let { storySeenToken(it) in seenTokens } ?: true
+                StoryAvatarItem(
+                    label = "Status Saya",
+                    fallbackInitial = "S",
+                    thumbnailUrl = myStory?.imageUrl,
+                    hasActiveStory = hasMyStory,
+                    isUnseen = hasMyStory && !myStorySeen,
+                    showAddBadge = true,
+                    isUploading = isUploading,
+                    testTag = "story_self_item",
+                    onAvatarClick = {
+                        if (myStory != null) {
+                            val idx = orderedViewerStories.indexOfFirst { it.momentId == myStory.momentId }
+                            if (idx >= 0) activeViewerIndex = idx
+                        } else if (!isUploading) {
+                            showSourceDialog = true
+                        }
+                    },
+                    onAddBadgeClick = {
+                        if (!isUploading) showSourceDialog = true
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Belum ada momen hari ini",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
-                        )
-                        Text(
-                            text = "Abadikan 1 foto singkat hari ini (gaya BeReal) khusus untuk teman dekatmu.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                )
             }
-        } else {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(end = 4.dp)
-            ) {
-                items(
-                    items = moments,
-                    key = { "moment_${it.momentId}" }
-                ) { moment ->
-                    DailyMomentCard(
-                        moment = moment,
-                        currentUid = currentUid,
-                        onOpenFullscreen = { previewMoment = moment },
-                        onToggleReaction = { emoji -> onToggleReaction(moment, emoji) },
-                        onDelete = { onDeleteMoment(moment) }
-                    )
-                }
+
+            // Accepted friends' active stories
+            items(
+                items = friendStories,
+                key = { "story_${it.momentId}" }
+            ) { story ->
+                val isUnseen = storySeenToken(story) !in seenTokens
+                val shortName = story.authorName.trim().substringBefore(" ").ifBlank { story.authorFriendCode }
+                StoryAvatarItem(
+                    label = shortName,
+                    fallbackInitial = (story.authorName.firstOrNull() ?: 'T').uppercase(),
+                    thumbnailUrl = story.imageUrl,
+                    hasActiveStory = true,
+                    isUnseen = isUnseen,
+                    showAddBadge = false,
+                    isUploading = false,
+                    testTag = "story_item_${story.momentId}",
+                    onAvatarClick = {
+                        val idx = orderedViewerStories.indexOfFirst { it.momentId == story.momentId }
+                        if (idx >= 0) activeViewerIndex = idx
+                    }
+                )
             }
         }
     }
@@ -260,10 +320,10 @@ fun DailyMomentsSection(
     if (showSourceDialog) {
         AlertDialog(
             onDismissRequest = { showSourceDialog = false },
-            title = { Text("Bagikan Momen Harian") },
+            title = { Text("Buat Status / Story") },
             text = {
                 Text(
-                    "Pilih cara mengambil 1 foto momen hari ini. Foto otomatis dikompresi ringan dan hanya terlihat olehmu serta teman dekat yang sudah diterima.",
+                    "Bagikan foto singkat untuk teman dekat yang sudah diterima. Status akan otomatis hilang setelah 24 jam.",
                     style = MaterialTheme.typography.bodySmall
                 )
             },
@@ -301,16 +361,16 @@ fun DailyMomentsSection(
     pendingUri?.let { uri ->
         AlertDialog(
             onDismissRequest = { pendingUri = null },
-            title = { Text("Pratinjau Momen") },
+            title = { Text("Pratinjau Status") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     AsyncImage(
                         model = uri,
-                        contentDescription = "Pratinjau foto momen",
+                        contentDescription = "Pratinjau foto status",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(4f / 3f)
+                            .aspectRatio(4f / 5f)
                             .clip(RoundedCornerShape(18.dp))
                     )
                     OutlinedTextField(
@@ -339,146 +399,412 @@ fun DailyMomentsSection(
         )
     }
 
-    previewMoment?.let { m ->
-        FullscreenPhotoDialog(
-            imageUrl = m.imageUrl,
-            title = if (m.authorUid == currentUid) "Momen Kamu" else m.authorName,
-            caption = m.caption,
-            onDismiss = { previewMoment = null }
+    activeViewerIndex?.let { startIndex ->
+        if (orderedViewerStories.isNotEmpty()) {
+            StoryViewerDialog(
+                stories = orderedViewerStories,
+                initialIndex = startIndex.coerceIn(0, orderedViewerStories.lastIndex),
+                currentUid = currentUid,
+                onMarkSeen = { markStorySeen(it) },
+                onToggleReaction = onToggleReaction,
+                onAddOrReplaceStory = {
+                    activeViewerIndex = null
+                    showSourceDialog = true
+                },
+                onDeleteStory = { m ->
+                    onDeleteMoment(m)
+                    activeViewerIndex = null
+                },
+                onDismiss = { activeViewerIndex = null }
+            )
+        }
+    }
+}
+
+@Composable
+private fun StoryAvatarItem(
+    label: String,
+    fallbackInitial: String,
+    thumbnailUrl: String?,
+    hasActiveStory: Boolean,
+    isUnseen: Boolean,
+    showAddBadge: Boolean,
+    isUploading: Boolean,
+    testTag: String,
+    onAvatarClick: () -> Unit,
+    onAddBadgeClick: () -> Unit = onAvatarClick
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val grayRing = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+
+    val ringBrush = remember(hasActiveStory, isUnseen, primary, tertiary, grayRing) {
+        when {
+            !hasActiveStory -> Brush.linearGradient(listOf(grayRing, grayRing))
+            isUnseen -> Brush.linearGradient(listOf(primary, tertiary, primary))
+            else -> Brush.linearGradient(listOf(grayRing, grayRing))
+        }
+    }
+    val ringWidth = if (hasActiveStory && isUnseen) 3.dp else 2.dp
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(74.dp)
+            .testTag(testTag)
+    ) {
+        Box(
+            modifier = Modifier.size(68.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(66.dp)
+                    .clip(CircleShape)
+                    .border(ringWidth, ringBrush, CircleShape)
+                    .padding(4.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f))
+                    .clickable(onClick = onAvatarClick),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isUploading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.5.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else if (!thumbnailUrl.isNullOrBlank()) {
+                    val imgModel = remember(thumbnailUrl) {
+                        SocialMediaHelper.toCoilImageModel(thumbnailUrl)
+                    }
+                    AsyncImage(
+                        model = imgModel,
+                        contentDescription = label,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text(
+                        text = fallbackInitial,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+
+            if (showAddBadge) {
+                Surface(
+                    onClick = onAddBadgeClick,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.background),
+                    modifier = Modifier
+                        .size(24.dp)
+                        .align(Alignment.BottomEnd)
+                        .testTag("story_add_badge_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = "Tambah status baru",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (hasActiveStory && isUnseen) FontWeight.Bold else FontWeight.Normal
+            ),
+            color = if (hasActiveStory && isUnseen) MaterialTheme.colorScheme.onSurface
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }
 
 @Composable
-private fun DailyMomentCard(
-    moment: RemoteDailyMoment,
+private fun StoryViewerDialog(
+    stories: List<RemoteDailyMoment>,
+    initialIndex: Int,
     currentUid: String,
-    onOpenFullscreen: () -> Unit,
-    onToggleReaction: (String) -> Unit,
-    onDelete: () -> Unit
+    onMarkSeen: (RemoteDailyMoment) -> Unit,
+    onToggleReaction: (RemoteDailyMoment, String) -> Unit,
+    onAddOrReplaceStory: () -> Unit,
+    onDeleteStory: (RemoteDailyMoment) -> Unit,
+    onDismiss: () -> Unit
 ) {
-    var showReactionPicker by remember { mutableStateOf(false) }
-    val isMine = moment.authorUid == currentUid
-    val timeLabel = moment.createdAt?.toDate()?.time?.let { formatTimeOnly(it) } ?: "Hari ini"
+    var currentIndex by remember { mutableIntStateOf(initialIndex) }
+    val safeIndex = currentIndex.coerceIn(0, stories.lastIndex)
+    val story = stories[safeIndex]
+    val isMine = story.authorUid == currentUid
 
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)),
-        shadowElevation = 0.dp,
-        modifier = Modifier
-            .width(236.dp)
-            .testTag("moment_card_${moment.momentId}")
+    var showEmojiPickerSheet by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    val progressAnim = remember(safeIndex, story.momentId) { Animatable(0f) }
+    val isPaused = showEmojiPickerSheet || showDeleteConfirm
+
+    LaunchedEffect(story.momentId, story.createdAt) {
+        onMarkSeen(story)
+    }
+
+    LaunchedEffect(safeIndex, story.momentId, isPaused) {
+        if (!isPaused) {
+            val remainingFraction = (1f - progressAnim.value).coerceIn(0f, 1f)
+            val remainingMs = (STORY_AUTO_ADVANCE_MS * remainingFraction).toInt().coerceAtLeast(100)
+            progressAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = remainingMs, easing = LinearEasing)
+            )
+            if (safeIndex < stories.lastIndex) {
+                currentIndex = safeIndex + 1
+            } else {
+                onDismiss()
+            }
+        }
+    }
+
+    val createdMs = story.createdAt?.toDate()?.time
+    val timeText = "${formatStoryRelativeTime(createdMs)} • ${formatStoryRemainingLabel(createdMs)}"
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = if (isMine) 4.dp else 12.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF0E0A14))
+        ) {
+            // Story photo
+            val imageModel = remember(story.imageUrl) {
+                SocialMediaHelper.toCoilImageModel(story.imageUrl)
+            }
+            AsyncImage(
+                model = imageModel,
+                contentDescription = story.caption.ifBlank { "Status ${story.authorName}" },
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Tap zones for previous / next story
+            Row(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = (moment.authorName.firstOrNull() ?: 'M').uppercase(),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isMine) "Kamu" else moment.authorName,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${moment.dayKey} • $timeLabel",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
-                if (isMine) {
-                    IconButton(onClick = onDelete) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = "Hapus momen",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(178.dp)
-                    .clickable(onClick = onOpenFullscreen)
-            ) {
-                val momentImageModel = remember(moment.imageUrl) {
-                    SocialMediaHelper.toCoilImageModel(moment.imageUrl)
-                }
-                AsyncImage(
-                    model = momentImageModel,
-                    contentDescription = moment.caption.ifBlank { "Momen ${moment.authorName}" },
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                        .weight(0.32f)
+                        .fillMaxHeight()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            if (safeIndex > 0) currentIndex = safeIndex - 1
+                        }
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(0.68f)
+                        .fillMaxHeight()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            if (safeIndex < stories.lastIndex) currentIndex = safeIndex + 1 else onDismiss()
+                        }
                 )
             }
+
+            // Top gradient scrim + segmented progress + header
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (moment.caption.isNotBlank()) {
-                    Text(
-                        text = moment.caption,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)
+                        )
                     )
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .align(Alignment.TopCenter),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    stories.forEachIndexed { idx, _ ->
+                        val barProgress = when {
+                            idx < safeIndex -> 1f
+                            idx == safeIndex -> progressAnim.value
+                            else -> 0f
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.32f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(barProgress.coerceIn(0f, 1f))
+                                    .background(Color.White)
+                            )
+                        }
+                    }
                 }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ReactionChipsRow(
-                        reactions = moment.reactions,
-                        currentUid = currentUid,
-                        onToggleEmoji = onToggleReaction,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = (story.authorName.firstOrNull() ?: 'S').uppercase(),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isMine) "Status Saya" else story.authorName,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = timeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1
+                        )
+                    }
+                    if (isMine) {
+                        IconButton(
+                            onClick = onAddOrReplaceStory,
+                            modifier = Modifier.testTag("story_replace_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CameraAlt,
+                                contentDescription = "Ganti status",
+                                tint = Color.White
+                            )
+                        }
+                        IconButton(
+                            onClick = { showDeleteConfirm = true },
+                            modifier = Modifier.testTag("story_delete_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = "Hapus status",
+                                tint = Color.White
+                            )
+                        }
+                    }
                     IconButton(
-                        onClick = { showReactionPicker = !showReactionPicker },
-                        modifier = Modifier.testTag("moment_react_btn_${moment.momentId}")
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("story_viewer_close_btn")
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.AddReaction,
-                            contentDescription = "Beri reaksi emoji",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Tutup status",
+                            tint = Color.White
                         )
                     }
                 }
-                QuickReactionBar(
-                    visible = showReactionPicker,
-                    selectedEmoji = moment.reactions[currentUid],
-                    onSelectEmoji = { emoji ->
-                        onToggleReaction(emoji)
-                        showReactionPicker = false
+            }
+
+            // Bottom gradient scrim + caption + quick reactions
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                        )
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 18.dp)
+                    .align(Alignment.BottomCenter),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (story.caption.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Black.copy(alpha = 0.45f)
+                    ) {
+                        Text(
+                            text = story.caption,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        )
                     }
+                }
+
+                if (story.reactions.isNotEmpty()) {
+                    ReactionChipsRow(
+                        reactions = story.reactions,
+                        currentUid = currentUid,
+                        onToggleEmoji = { emoji -> onToggleReaction(story, emoji) }
+                    )
+                }
+
+                QuickReactionBar(
+                    visible = true,
+                    selectedEmoji = story.reactions[currentUid],
+                    onSelectEmoji = { emoji -> onToggleReaction(story, emoji) },
+                    onExpandEmojiPicker = { showEmojiPickerSheet = true }
                 )
             }
         }
+    }
+
+    if (showEmojiPickerSheet) {
+        EmojiPickerBottomSheet(
+            selectedEmoji = story.reactions[currentUid],
+            onSelectEmoji = { emoji ->
+                onToggleReaction(story, emoji)
+                showEmojiPickerSheet = false
+            },
+            onDismiss = { showEmojiPickerSheet = false }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Hapus Status?") },
+            text = { Text("Status ini akan dihapus untuk dirimu dan semua teman.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteStory(story)
+                    }
+                ) { Text("Hapus") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Batal") }
+            }
+        )
     }
 }

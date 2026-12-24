@@ -14,8 +14,17 @@ object SocialConstants {
     const val MSG_SPLIT_BILL = "SPLIT_BILL"
     const val MSG_IMAGE = "IMAGE"
     const val MSG_VOICE = "VOICE"
+    const val MSG_STICKER = "STICKER"
+
+    const val STORY_TTL_MS: Long = 24L * 60L * 60L * 1000L
 
     val QUICK_REACTIONS: List<String> = listOf("❤️", "😂", "🥺", "🔥", "👍")
+
+    val EXTENDED_EMOJI_CATEGORIES: List<Pair<String, List<String>>> = listOf(
+        "Ekspresi" to listOf("😀", "😂", "🤣", "😊", "😍", "🥰", "😘", "😎", "🤩", "🥳", "🤔", "😅", "🥹", "🥺", "😢", "😭", "😮", "🤯", "😴", "🤪"),
+        "Hati & Gestur" to listOf("❤️", "💜", "💖", "💕", "💔", "👍", "👎", "👏", "🙏", "🙌", "🤝", "✌️", "👌", "🫶", "💪", "🤗"),
+        "Momen & Vibe" to listOf("🔥", "✨", "⭐", "🎉", "💯", "☕", "🧋", "🍜", "🍕", "🎵", "📚", "💻", "🏃", "🌙", "🌈", "🤑")
+    )
 
     const val SPLIT_EVEN = "EVEN"
     const val SPLIT_CUSTOM = "CUSTOM"
@@ -60,8 +69,42 @@ data class RemoteChatMessage(
     val mediaPath: String? = null,
     val mediaDurationMs: Long? = null,
     val reactions: Map<String, String> = emptyMap(),
+    val isEdited: Boolean = false,
+    val editedAt: Timestamp? = null,
+    val isDeleted: Boolean = false,
+    val deletedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+data class ChatSticker(
+    val id: String,
+    val emoji: String,
+    val label: String,
+    val accentHex: Long
+)
+
+object ChatStickerPack {
+    val ALL: List<ChatSticker> = listOf(
+        ChatSticker("semangat", "💪", "Semangat!", 0xFFE9D8FD),
+        ChatSticker("hemat", "🐷", "Mode Hemat", 0xFFFCE4EC),
+        ChatSticker("ngopi", "☕", "Ngopi Dulu", 0xFFF3E5F5),
+        ChatSticker("tidur", "😴", "Good Night", 0xFFE8EAF6),
+        ChatSticker("makasih", "🙏", "Makasih!", 0xFFE0F2F1),
+        ChatSticker("kangen", "🥺", "Kangen Nih", 0xFFF8BBD0),
+        ChatSticker("mantap", "🔥", "Mantap!", 0xFFFFE0B2),
+        ChatSticker("gajian", "🤑", "Gajian!", 0xFFE8F5E9),
+        ChatSticker("peluk", "🤗", "Peluk Virtual", 0xFFF3E5F5),
+        ChatSticker("ngakak", "🤣", "Ngakak", 0xFFFFF9C4),
+        ChatSticker("love", "💖", "Sayang Bgt", 0xFFFCE4EC),
+        ChatSticker("santai", "😌", "Santai Aja", 0xFFE3F2FD),
+        ChatSticker("fokus", "💻", "Fokus Kerja", 0xFFEDE7F6),
+        ChatSticker("jajan", "🧋", "Jajan Yuk", 0xFFFFEBEE),
+        ChatSticker("streak", "⚡", "Jaga Streak", 0xFFFFF3E0),
+        ChatSticker("siap", "👌", "Siap Oke!", 0xFFE8F5E9)
+    )
+
+    fun findById(id: String): ChatSticker? = ALL.firstOrNull { it.id == id.trim() }
+}
 
 @Keep
 @IgnoreExtraProperties

@@ -133,7 +133,7 @@ service cloud.firestore {
         data.participantUids[1] is string &&
         data.participantUids[0] != data.participantUids[1] &&
         data.lastMessageText is string && data.lastMessageText.size() <= 300 &&
-        data.lastMessageType is string && data.lastMessageType in ['TEXT', 'MOOD', 'SPLIT_BILL', 'IMAGE', 'VOICE'] &&
+        data.lastMessageType is string && data.lastMessageType in ['TEXT', 'MOOD', 'SPLIT_BILL', 'IMAGE', 'VOICE', 'STICKER'] &&
         data.lastSenderUid is string && data.lastSenderUid in data.participantUids &&
         (!('lastReadAt' in data) || data.lastReadAt is map) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -147,7 +147,7 @@ service cloud.firestore {
         data.participantUids.size() == 2 &&
         data.participantUids[0] is string &&
         data.participantUids[1] is string &&
-        data.messageType is string && data.messageType in ['TEXT', 'MOOD', 'SPLIT_BILL', 'IMAGE', 'VOICE'] &&
+        data.messageType is string && data.messageType in ['TEXT', 'MOOD', 'SPLIT_BILL', 'IMAGE', 'VOICE', 'STICKER'] &&
         data.text is string && data.text.size() <= 500 &&
         (!('moodLevel' in data) || data.moodLevel == null || (data.moodLevel is int && data.moodLevel >= 1 && data.moodLevel <= 5)) &&
         (!('moodLabel' in data) || data.moodLabel == null || (data.moodLabel is string && data.moodLabel.size() <= 40)) &&
@@ -158,6 +158,10 @@ service cloud.firestore {
         (!('mediaPath' in data) || data.mediaPath == null || (data.mediaPath is string && data.mediaPath.size() <= 300)) &&
         (!('mediaDurationMs' in data) || data.mediaDurationMs == null || (data.mediaDurationMs is int && data.mediaDurationMs >= 0 && data.mediaDurationMs <= 60000)) &&
         (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 20)) &&
+        (!('isEdited' in data) || data.isEdited is bool) &&
+        (!('editedAt' in data) || data.editedAt == null || data.editedAt is timestamp) &&
+        (!('isDeleted' in data) || data.isDeleted is bool) &&
+        (!('deletedAt' in data) || data.deletedAt == null || data.deletedAt is timestamp) &&
         data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
@@ -428,7 +432,8 @@ service cloud.firestore {
           incoming().keys().hasOnly([
             'senderUid', 'senderName', 'participantUids', 'messageType', 'text',
             'moodLevel', 'moodLabel', 'splitBillId', 'splitBillTitle', 'splitBillTotal',
-            'mediaUrl', 'mediaPath', 'mediaDurationMs', 'reactions', 'createdAt'
+            'mediaUrl', 'mediaPath', 'mediaDurationMs', 'reactions',
+            'isEdited', 'editedAt', 'isDeleted', 'deletedAt', 'createdAt'
           ]) &&
           isValidChatMessage(incoming()) &&
           incoming().senderUid == request.auth.uid &&
@@ -441,9 +446,37 @@ service cloud.firestore {
           isValidId(messageId) &&
           isSignedIn() &&
           request.auth.uid in existing().participantUids &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) &&
-          incoming().reactions is map &&
-          incoming().reactions.size() <= 20;
+          (
+            // Any participant can toggle emoji reactions on a non-deleted message
+            (
+              (!('isDeleted' in existing()) || existing().isDeleted != true) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) &&
+              incoming().reactions is map &&
+              incoming().reactions.size() <= 20
+            ) ||
+            // Sender can edit own non-deleted TEXT message
+            (
+              existing().senderUid == request.auth.uid &&
+              existing().messageType == 'TEXT' &&
+              (!('isDeleted' in existing()) || existing().isDeleted != true) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['text', 'isEdited', 'editedAt']) &&
+              incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 500 &&
+              incoming().isEdited == true &&
+              incoming().editedAt is timestamp && incoming().editedAt <= request.time
+            ) ||
+            // Sender can soft-delete own message (clears text, media, reactions)
+            (
+              existing().senderUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'text', 'isDeleted', 'deletedAt', 'mediaUrl', 'mediaPath', 'mediaDurationMs', 'reactions'
+              ]) &&
+              incoming().isDeleted == true &&
+              incoming().text == '' &&
+              incoming().deletedAt is timestamp && incoming().deletedAt <= request.time &&
+              (!('mediaUrl' in incoming()) || incoming().mediaUrl == null || incoming().mediaUrl == '') &&
+              (!('reactions' in incoming()) || (incoming().reactions is map && incoming().reactions.size() == 0))
+            )
+          );
 
         allow delete: if isValidId(chatId) && isValidId(messageId) && isSignedIn() && existing().senderUid == request.auth.uid;
       }
