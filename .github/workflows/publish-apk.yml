@@ -49,7 +49,7 @@ jobs:
 
           if [ ${#PARTS[@]} -gt 0 ]; then
             echo "Reconstructing app-debug.apk from ${#PARTS[@]} parts..."
-            IFS=$'\n' SORTED_PARTS=($(printf '%s\n' "${PARTS[@]}" | LC_ALL=C sort))
+            IFS=$'\n' SORTED_PARTS=($(printf '%s\n' "${PARTS[@]}" | sort -V))
             unset IFS
             cat "${SORTED_PARTS[@]}" > "$APK_OUT"
           elif [ -s "apk-distribution/app-debug.apk" ]; then
