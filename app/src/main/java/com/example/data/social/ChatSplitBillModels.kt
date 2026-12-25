@@ -15,7 +15,16 @@ object SocialConstants {
     const val MSG_IMAGE = "IMAGE"
     const val MSG_VOICE = "VOICE"
     const val MSG_STICKER = "STICKER"
+    const val MSG_APP_CARD = "APP_CARD"
     const val REPLY_TYPE_STATUS = "STATUS"
+
+    const val STATUS_PHOTO = "PHOTO"
+    const val STATUS_APP_CARD = "APP_CARD"
+
+    const val APP_CARD_FINANCE = "FINANCE"
+    const val APP_CARD_HABIT = "HABIT"
+    const val APP_CARD_ACTIVITY = "ACTIVITY"
+    const val APP_CARD_JOURNAL = "JOURNAL"
 
     const val STORY_TTL_MS: Long = 24L * 60L * 60L * 1000L
 
@@ -78,8 +87,26 @@ data class RemoteChatMessage(
     val replyToSenderName: String? = null,
     val replyToText: String? = null,
     val replyToType: String? = null,
+    val cardCategory: String? = null,
+    val cardTitle: String? = null,
+    val cardSubtitle: String? = null,
+    val cardMetric: String? = null,
+    val cardHideAmount: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+data class ShareableAppCard(
+    val category: String,
+    val title: String,
+    val subtitle: String = "",
+    val metricText: String = "",
+    val hideAmount: Boolean = false
+) {
+    fun previewLabel(): String {
+        val parts = listOf(title.trim(), metricText.trim()).filter { it.isNotEmpty() }
+        return parts.joinToString(" • ").ifBlank { "Kartu Data App" }
+    }
+}
 
 data class ChatSticker(
     val id: String,
@@ -124,6 +151,12 @@ data class RemoteDailyMoment(
     val dayKey: String = "",
     val visibleToUids: List<String> = emptyList(),
     val reactions: Map<String, String> = emptyMap(),
+    val statusType: String = SocialConstants.STATUS_PHOTO,
+    val cardCategory: String? = null,
+    val cardTitle: String? = null,
+    val cardSubtitle: String? = null,
+    val cardMetric: String? = null,
+    val cardHideAmount: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 

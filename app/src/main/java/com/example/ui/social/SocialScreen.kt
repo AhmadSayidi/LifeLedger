@@ -1290,6 +1290,7 @@ private fun WhatsAppChatRow(
         summary?.lastMessageType == SocialConstants.MSG_VOICE -> "Voice Note"
         summary?.lastMessageType == SocialConstants.MSG_MOOD -> "Mood hari ini"
         summary?.lastMessageType == SocialConstants.MSG_SPLIT_BILL -> "Split Bill: ${summary.lastMessageText}"
+        summary?.lastMessageType == SocialConstants.MSG_APP_CARD -> "Kartu: ${summary.lastMessageText.ifBlank { "Data App" }}"
         else -> summary?.lastMessageText?.ifBlank { "Pesan baru" } ?: ""
     }
 

@@ -292,6 +292,7 @@ fun DailyMomentsSection(
                     label = "Status Saya",
                     fallbackInitial = "S",
                     thumbnailUrl = myStory?.imageUrl,
+                    cardCategory = if (myStory?.statusType == SocialConstants.STATUS_APP_CARD) myStory.cardCategory else null,
                     hasActiveStory = hasMyStory,
                     isUnseen = hasMyStory && !myStorySeen,
                     showAddBadge = true,
@@ -322,6 +323,7 @@ fun DailyMomentsSection(
                     label = shortName,
                     fallbackInitial = (story.authorName.firstOrNull() ?: 'T').uppercase(),
                     thumbnailUrl = story.imageUrl,
+                    cardCategory = if (story.statusType == SocialConstants.STATUS_APP_CARD) story.cardCategory else null,
                     hasActiveStory = true,
                     isUnseen = isUnseen,
                     showAddBadge = false,
@@ -446,6 +448,7 @@ private fun StoryAvatarItem(
     label: String,
     fallbackInitial: String,
     thumbnailUrl: String?,
+    cardCategory: String? = null,
     hasActiveStory: Boolean,
     isUnseen: Boolean,
     showAddBadge: Boolean,
@@ -504,6 +507,21 @@ private fun StoryAvatarItem(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
+                } else if (!cardCategory.isNullOrBlank()) {
+                    val meta = appCardCategoryMeta(cardCategory)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(meta.container),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = meta.icon,
+                            contentDescription = label,
+                            tint = meta.accent,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
                 } else {
                     Text(
                         text = fallbackInitial,
@@ -610,18 +628,46 @@ private fun StoryViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0E0A14))
+                .background(
+                    if (story.statusType == SocialConstants.STATUS_APP_CARD) {
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF2B1B4E), Color(0xFF150E24), Color(0xFF0E0A14))
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF0E0A14), Color(0xFF0E0A14))
+                        )
+                    }
+                )
         ) {
-            // Story photo
-            val imageModel = remember(story.imageUrl) {
-                SocialMediaHelper.toCoilImageModel(story.imageUrl)
+            if (story.statusType == SocialConstants.STATUS_APP_CARD) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AppCardVisual(
+                        category = story.cardCategory.orEmpty(),
+                        title = story.cardTitle.orEmpty().ifBlank { "Kartu LifeLedger" },
+                        subtitle = story.cardSubtitle.orEmpty(),
+                        metricText = story.cardMetric.orEmpty(),
+                        hideAmount = story.cardHideAmount,
+                        isDarkBackdrop = true
+                    )
+                }
+            } else {
+                // Story photo
+                val imageModel = remember(story.imageUrl) {
+                    SocialMediaHelper.toCoilImageModel(story.imageUrl)
+                }
+                AsyncImage(
+                    model = imageModel,
+                    contentDescription = story.caption.ifBlank { "Status ${story.authorName}" },
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
-            AsyncImage(
-                model = imageModel,
-                contentDescription = story.caption.ifBlank { "Status ${story.authorName}" },
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
 
             // Tap zones for previous / next story
             Row(modifier = Modifier.fillMaxSize()) {

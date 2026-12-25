@@ -298,6 +298,9 @@ private fun LifeLedgerRootScaffold(
     var showDailySummary by remember { mutableStateOf(false) }
     var showVoiceInput by remember { mutableStateOf(false) }
     var showChatSplitBillDialog by remember { mutableStateOf(false) }
+    var showChatShareSheet by remember { mutableStateOf(false) }
+    var showGlobalShareSheet by remember { mutableStateOf(false) }
+    var globalShareInitialCard by remember { mutableStateOf<com.example.data.social.ShareableAppCard?>(null) }
     var showRewardShopDialog by remember { mutableStateOf(false) }
     var showExitDemoConfirm by remember { mutableStateOf(false) }
     var transactionPrefill by remember { mutableStateOf<TransactionPrefill?>(null) }
@@ -617,6 +620,7 @@ private fun LifeLedgerRootScaffold(
                 onDeleteSplitBill = { bill -> vm.deleteSplitBill(bill) },
                 onShareMood = { level, label, note -> vm.shareMoodInChat(friend.friendUid, level, label, note) },
                 onOpenCreateSplitBill = { showChatSplitBillDialog = true },
+                onOpenShareAppData = { showChatShareSheet = true },
                 onOpenSplitBillsTab = {
                     vm.closeChat()
                     socialInitialTab = 2
@@ -648,6 +652,24 @@ private fun LifeLedgerRootScaffold(
                         )
                     },
                     onDismiss = { showChatSplitBillDialog = false }
+                )
+            }
+            if (showChatShareSheet) {
+                com.example.ui.social.ShareAppDataBottomSheet(
+                    state = state,
+                    socialState = socialState,
+                    preselectedFriend = friend,
+                    onSendToChat = { targetUid, card, note ->
+                        vm.sendChatAppCard(targetUid, card, note) {
+                            showChatShareSheet = false
+                        }
+                    },
+                    onPostToStatus = { card, caption ->
+                        vm.postAppCardDailyMoment(card, caption) {
+                            showChatShareSheet = false
+                        }
+                    },
+                    onDismiss = { showChatShareSheet = false }
                 )
             }
             return
@@ -931,7 +953,11 @@ private fun LifeLedgerRootScaffold(
                                 overlay = OverlayRoute.GAMIFICATION
                             },
                             onOpenDailyChest = { vm.openDailyChest() },
-                            onDismissFreezeBanner = { vm.dismissFreezeBanner() }
+                            onDismissFreezeBanner = { vm.dismissFreezeBanner() },
+                            onShareCard = { card ->
+                                globalShareInitialCard = card
+                                showGlobalShareSheet = true
+                            }
                         )
                         MainTab.JOURNAL -> {
                             val isJournalLocked = state.prefs.lockJournal &&
@@ -958,7 +984,11 @@ private fun LifeLedgerRootScaffold(
                                         vm.exportJournals(entries, slug, asMd)
                                     },
                                     onImportJournals = { uri -> vm.importJournals(uri) },
-                                    onDismissTip = { vm.markTooltipSeen("JOURNAL") }
+                                    onDismissTip = { vm.markTooltipSeen("JOURNAL") },
+                                    onShareCard = { card ->
+                                        globalShareInitialCard = card
+                                        showGlobalShareSheet = true
+                                    }
                                 )
                             }
                         }
@@ -1086,6 +1116,30 @@ private fun LifeLedgerRootScaffold(
                 quickAddMode = null
                 editingTransaction = null
                 transactionPrefill = null
+            }
+        )
+    }
+
+    if (showGlobalShareSheet) {
+        com.example.ui.social.ShareAppDataBottomSheet(
+            state = state,
+            socialState = socialState,
+            initialCard = globalShareInitialCard,
+            onSendToChat = { targetUid, card, note ->
+                vm.sendChatAppCard(targetUid, card, note) {
+                    showGlobalShareSheet = false
+                    globalShareInitialCard = null
+                }
+            },
+            onPostToStatus = { card, caption ->
+                vm.postAppCardDailyMoment(card, caption) {
+                    showGlobalShareSheet = false
+                    globalShareInitialCard = null
+                }
+            },
+            onDismiss = {
+                showGlobalShareSheet = false
+                globalShareInitialCard = null
             }
         )
     }

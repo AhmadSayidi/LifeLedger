@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Share
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,6 +37,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import com.example.data.local.entity.JournalEntryEntity
+import com.example.data.social.ShareableAppCard
+import com.example.data.social.SocialConstants
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,6 +77,7 @@ fun JournalScreen(
     onExportJournals: (entries: List<JournalEntryEntity>, labelSlug: String, asMarkdown: Boolean) -> Unit,
     onImportJournals: (Uri) -> Unit,
     onDismissTip: () -> Unit = {},
+    onShareCard: (ShareableAppCard?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedDate by remember { mutableStateOf(todayIsoDate()) }
@@ -352,8 +356,31 @@ fun JournalScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            IconButton(onClick = { onDeleteJournal(entry.id) }) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus entri", modifier = Modifier.size(18.dp))
+                            Row {
+                                IconButton(
+                                    onClick = {
+                                        val moodPart = entry.moodLevel?.let { lvl ->
+                                            val (e, l) = moodEmojiAndLabel(lvl)
+                                            "$e $l"
+                                        } ?: ""
+                                        onShareCard(
+                                            ShareableAppCard(
+                                                category = SocialConstants.APP_CARD_JOURNAL,
+                                                title = entry.title.ifBlank { "Jurnal ${isoDateToShort(entry.entryDate)}" },
+                                                subtitle = entry.content.trim().take(120).ifBlank { entry.gratitudeNote.take(120) },
+                                                metricText = listOf(isoDateToShort(entry.entryDate), moodPart)
+                                                    .filter { it.isNotBlank() }
+                                                    .joinToString(" • ")
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("journal_share_${entry.id}")
+                                ) {
+                                    Icon(Icons.Outlined.Share, contentDescription = "Bagikan cuplikan jurnal", modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(onClick = { onDeleteJournal(entry.id) }) {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus entri", modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }

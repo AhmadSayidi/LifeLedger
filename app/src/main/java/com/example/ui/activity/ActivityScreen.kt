@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Mood
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,11 +61,14 @@ import com.example.core.model.HabitTargetPeriod
 import com.example.core.util.IconColorCatalog
 import com.example.core.util.formatDateTime
 import com.example.core.util.formatTimeOnly
+import com.example.core.util.isoDateToShort
 import com.example.core.util.moodEmojiAndLabel
 import com.example.core.util.shiftIsoDate
 import com.example.core.util.todayIsoDate
 import com.example.data.local.entity.HabitEntity
 import com.example.data.local.entity.HabitLogEntity
+import com.example.data.social.ShareableAppCard
+import com.example.data.social.SocialConstants
 import com.example.notification.HabitAlarmScheduler
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.IconCircleBadge
@@ -102,6 +106,7 @@ fun ActivityScreen(
     onOpenGamification: () -> Unit = {},
     onOpenDailyChest: () -> Unit = {},
     onDismissFreezeBanner: () -> Unit = {},
+    onShareCard: (ShareableAppCard?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tabs = listOf("Mood", "Log Aktivitas", "Jadwal", "Kebiasaan")
@@ -188,8 +193,8 @@ fun ActivityScreen(
                     onOpenGamification = onOpenGamification,
                     onOpenDailyChest = onOpenDailyChest
                 )
-                1 -> ActivityLogTabContent(state, onDeleteActivity)
-                2 -> ScheduleTabContent(state, onToggleSchedule, onDeleteSchedule)
+                1 -> ActivityLogTabContent(state, onDeleteActivity, onShareCard)
+                2 -> ScheduleTabContent(state, onToggleSchedule, onDeleteSchedule, onShareCard)
                 3 -> HabitTabContent(
                     state = state,
                     completedTodayIds = completedTodayHabitIds,
@@ -200,7 +205,8 @@ fun ActivityScreen(
                     onOpenRewardShopDialog = onOpenRewardShopDialog,
                     onSaveHabitAlarm = onSaveHabitAlarm,
                     onMarkVacationLeave = onMarkVacationLeave,
-                    onDeleteHabit = onDeleteHabit
+                    onDeleteHabit = onDeleteHabit,
+                    onShareCard = onShareCard
                 )
             }
         }
@@ -374,7 +380,8 @@ private fun MoodTabContent(
 @Composable
 private fun ActivityLogTabContent(
     state: MainUiState,
-    onDeleteActivity: (Long) -> Unit
+    onDeleteActivity: (Long) -> Unit,
+    onShareCard: (ShareableAppCard?) -> Unit
 ) {
     val totalMinutes = state.life.activities.filter { it.logDate == todayIsoDate() }.sumOf { it.durationMinutes }
 
@@ -431,6 +438,26 @@ private fun ActivityLogTabContent(
                                 )
                             }
                         }
+                        IconButton(
+                            onClick = {
+                                onShareCard(
+                                    ShareableAppCard(
+                                        category = SocialConstants.APP_CARD_ACTIVITY,
+                                        title = item.title,
+                                        subtitle = buildString {
+                                            append(item.category)
+                                            append(" • ")
+                                            append(isoDateToShort(item.logDate))
+                                            if (item.note.isNotBlank()) append("\n${item.note.take(100)}")
+                                        },
+                                        metricText = "${item.durationMinutes} menit"
+                                    )
+                                )
+                            },
+                            modifier = Modifier.testTag("activity_share_${item.id}")
+                        ) {
+                            Icon(Icons.Outlined.Share, contentDescription = "Bagikan aktivitas", modifier = Modifier.size(18.dp))
+                        }
                         IconButton(onClick = { onDeleteActivity(item.id) }) {
                             Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus aktivitas", modifier = Modifier.size(18.dp))
                         }
@@ -445,7 +472,8 @@ private fun ActivityLogTabContent(
 private fun ScheduleTabContent(
     state: MainUiState,
     onToggleSchedule: (Long, Boolean) -> Unit,
-    onDeleteSchedule: (Long) -> Unit
+    onDeleteSchedule: (Long) -> Unit,
+    onShareCard: (ShareableAppCard?) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -498,6 +526,24 @@ private fun ScheduleTabContent(
                             textColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             containerColor = MaterialTheme.colorScheme.secondaryContainer
                         )
+                        IconButton(
+                            onClick = {
+                                onShareCard(
+                                    ShareableAppCard(
+                                        category = SocialConstants.APP_CARD_ACTIVITY,
+                                        title = sch.title,
+                                        subtitle = buildString {
+                                            append(formatDateTime(sch.startTime))
+                                            if (sch.description.isNotBlank()) append("\n${sch.description.take(100)}")
+                                        },
+                                        metricText = if (sch.isCompleted) "Selesai" else "Terjadwal"
+                                    )
+                                )
+                            },
+                            modifier = Modifier.testTag("schedule_share_${sch.id}")
+                        ) {
+                            Icon(Icons.Outlined.Share, contentDescription = "Bagikan jadwal", modifier = Modifier.size(18.dp))
+                        }
                         IconButton(onClick = { onDeleteSchedule(sch.id) }) {
                             Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus jadwal", modifier = Modifier.size(18.dp))
                         }
@@ -519,7 +565,8 @@ private fun HabitTabContent(
     onOpenRewardShopDialog: () -> Unit,
     onSaveHabitAlarm: (HabitEntity, String, Boolean, String, Boolean, Boolean) -> Unit,
     onMarkVacationLeave: (String, String) -> Unit,
-    onDeleteHabit: (Long) -> Unit
+    onDeleteHabit: (Long) -> Unit,
+    onShareCard: (ShareableAppCard?) -> Unit
 ) {
     val semantic = LocalSemanticColors.current
     var editingAlarmHabit by remember { mutableStateOf<HabitEntity?>(null) }
@@ -557,14 +604,42 @@ private fun HabitTabContent(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 LedgerCard(containerColor = semantic.businessContainer, modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(
-                            Icons.Outlined.LocalFireDepartment,
-                            contentDescription = null,
-                            tint = semantic.business,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Text("Total Streak", style = MaterialTheme.typography.labelMedium, color = semantic.business)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(
+                                Icons.Outlined.LocalFireDepartment,
+                                contentDescription = null,
+                                tint = semantic.business,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text("Total Streak", style = MaterialTheme.typography.labelMedium, color = semantic.business)
+                        }
+                        IconButton(
+                            onClick = {
+                                val doneCount = completedTodayIds.size
+                                val totalHabits = state.life.habits.size
+                                onShareCard(
+                                    ShareableAppCard(
+                                        category = SocialConstants.APP_CARD_HABIT,
+                                        title = "Ringkasan Streak & Kebiasaan",
+                                        subtitle = "Selesai hari ini: $doneCount/$totalHabits kebiasaan",
+                                        metricText = "$totalStreak hari streak"
+                                    )
+                                )
+                            },
+                            modifier = Modifier.testTag("habit_share_streak_btn")
+                        ) {
+                            Icon(
+                                Icons.Outlined.Share,
+                                contentDescription = "Bagikan streak",
+                                tint = semantic.business,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -753,6 +828,21 @@ private fun HabitTabContent(
                             )
                         }
                         Row {
+                            IconButton(
+                                onClick = {
+                                    onShareCard(
+                                        ShareableAppCard(
+                                            category = SocialConstants.APP_CARD_HABIT,
+                                            title = habit.name,
+                                            subtitle = "${period.label} • Best ${habit.bestStreak} hari",
+                                            metricText = "${habit.currentStreak} hari streak"
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.testTag("habit_share_${habit.id}")
+                            ) {
+                                Icon(Icons.Outlined.Share, contentDescription = "Bagikan kebiasaan", modifier = Modifier.size(18.dp))
+                            }
                             IconButton(
                                 onClick = { editingTargetHabit = habit },
                                 modifier = Modifier.testTag("habit_edit_${habit.id}")

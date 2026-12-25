@@ -66,6 +66,7 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SentimentSatisfied
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -160,6 +161,7 @@ fun ChatRoomScreen(
     onDeleteSplitBill: (RemoteSplitBill) -> Unit = {},
     onShareMood: (Int, String, String) -> Unit,
     onOpenCreateSplitBill: () -> Unit,
+    onOpenShareAppData: () -> Unit = {},
     onOpenSplitBillsTab: () -> Unit,
     onShowToast: (String) -> Unit = {},
     onBack: () -> Unit
@@ -660,6 +662,14 @@ fun ChatRoomScreen(
                                                     onClick = {
                                                         showAttachMenu = false
                                                         onOpenCreateSplitBill()
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Bagikan Data App") },
+                                                    leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
+                                                    onClick = {
+                                                        showAttachMenu = false
+                                                        onOpenShareAppData()
                                                     }
                                                 )
                                             }
@@ -1205,6 +1215,7 @@ private fun formatMessagePreviewText(msg: RemoteChatMessage): String = when (msg
     SocialConstants.MSG_VOICE -> "Voice Note (${SocialMediaHelper.formatDurationMmSs(msg.mediaDurationMs ?: 0L)})"
     SocialConstants.MSG_MOOD -> "Mood: ${msg.moodLabel ?: "Hari Ini"}"
     SocialConstants.MSG_SPLIT_BILL -> "Split Bill: ${msg.splitBillTitle ?: msg.text}"
+    SocialConstants.MSG_APP_CARD -> "Kartu: ${msg.cardTitle?.ifBlank { "Data App" } ?: "Data App"}"
     else -> msg.text
 }
 
@@ -1616,6 +1627,58 @@ private fun ChatBubbleItem(
                                 tint = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.72f),
                                 readTint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.align(Alignment.End)
+                            )
+                        }
+                    }
+                }
+                SocialConstants.MSG_APP_CARD -> {
+                    Surface(
+                        shape = bubbleShape,
+                        color = if (isMine) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
+                        modifier = Modifier.widthIn(max = 290.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (!message.replyToText.isNullOrBlank()) {
+                                QuotedReplyBlock(
+                                    senderName = message.replyToSenderName.orEmpty(),
+                                    text = message.replyToText,
+                                    replyType = message.replyToType,
+                                    isMine = false
+                                )
+                            }
+                            AppCardVisual(
+                                category = message.cardCategory.orEmpty(),
+                                title = message.cardTitle.orEmpty().ifBlank { message.text },
+                                subtitle = message.cardSubtitle.orEmpty(),
+                                metricText = message.cardMetric.orEmpty(),
+                                hideAmount = message.cardHideAmount
+                            )
+                            if (message.text.isNotBlank()) {
+                                Text(
+                                    text = message.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                )
+                            }
+                            MessageStatusFooter(
+                                timeText = timeText,
+                                isEdited = message.isEdited,
+                                isMine = isMine,
+                                isSynced = syncedTime != null,
+                                isRead = isReadByFriend,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                readTint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .align(Alignment.End)
+                                    .padding(horizontal = 6.dp)
                             )
                         }
                     }

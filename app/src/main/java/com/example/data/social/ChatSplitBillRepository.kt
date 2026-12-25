@@ -209,7 +209,12 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         replyToMessageId: String? = null,
         replyToSenderName: String? = null,
         replyToText: String? = null,
-        replyToType: String? = null
+        replyToType: String? = null,
+        cardCategory: String? = null,
+        cardTitle: String? = null,
+        cardSubtitle: String? = null,
+        cardMetric: String? = null,
+        cardHideAmount: Boolean = false
     ): Result<String> {
         var path = "chats"
         return try {
@@ -224,6 +229,11 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
                 SocialConstants.MSG_STICKER -> {
                     val sticker = ChatStickerPack.findById(safeText)
                     if (sticker != null) "${sticker.emoji} Stiker: ${sticker.label}" else "Stiker"
+                }
+                SocialConstants.MSG_APP_CARD -> {
+                    val title = cardTitle?.trim().orEmpty().ifBlank { safeText.ifBlank { "Data App" } }
+                    val metric = cardMetric?.trim().orEmpty()
+                    if (metric.isNotEmpty() && !cardHideAmount) "$title • $metric" else title
                 }
                 else -> safeText
             }.take(300)
@@ -256,6 +266,13 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
             replyToSenderName?.trim()?.take(60)?.takeIf { it.isNotEmpty() }?.let { msgPayload["replyToSenderName"] = it }
             replyToText?.trim()?.take(200)?.takeIf { it.isNotEmpty() }?.let { msgPayload["replyToText"] = it }
             replyToType?.trim()?.take(24)?.takeIf { it.isNotEmpty() }?.let { msgPayload["replyToType"] = it }
+            cardCategory?.trim()?.take(24)?.takeIf { it.isNotEmpty() }?.let { msgPayload["cardCategory"] = it }
+            cardTitle?.trim()?.take(100)?.takeIf { it.isNotEmpty() }?.let { msgPayload["cardTitle"] = it }
+            cardSubtitle?.trim()?.take(240)?.takeIf { it.isNotEmpty() }?.let { msgPayload["cardSubtitle"] = it }
+            cardMetric?.trim()?.take(80)?.takeIf { it.isNotEmpty() }?.let { msgPayload["cardMetric"] = it }
+            if (messageType == SocialConstants.MSG_APP_CARD) {
+                msgPayload["cardHideAmount"] = cardHideAmount
+            }
 
             suspend fun writeChatAndMessage() {
                 path = chatRef.path
@@ -619,6 +636,81 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun postAppCardDailyMoment(
+        authorName: String,
+        authorFriendCode: String,
+        acceptedFriendUids: Set<String>,
+        card: ShareableAppCard,
+        caption: String = ""
+    ): Result<RemoteDailyMoment> {
+        var docPath = "daily_moments"
+        return try {
+            val uid = ensureAuthenticatedUid(forceRefresh = false)
+            val dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val visible = (acceptedFriendUids + uid).distinct().take(50)
+            val momentId = "${uid}_$dayKey"
+            val docRef = db.collection("daily_moments").document(momentId)
+            docPath = docRef.path
+
+            val safeName = SocialUtils.sanitizeDisplayName(authorName)
+            val cleanTitle = card.title.trim().take(100)
+            val cleanSubtitle = card.subtitle.trim().take(240)
+            val cleanMetric = if (card.hideAmount) "" else card.metricText.trim().take(80)
+            val cleanCaption = caption.trim().take(200)
+            val payload = hashMapOf<String, Any>(
+                "authorUid" to uid,
+                "authorName" to safeName,
+                "authorFriendCode" to authorFriendCode.take(20),
+                "imageUrl" to "",
+                "caption" to cleanCaption,
+                "dayKey" to dayKey,
+                "visibleToUids" to visible,
+                "reactions" to emptyMap<String, String>(),
+                "statusType" to SocialConstants.STATUS_APP_CARD,
+                "cardCategory" to card.category.trim().take(24),
+                "cardTitle" to cleanTitle,
+                "cardSubtitle" to cleanSubtitle,
+                "cardMetric" to cleanMetric,
+                "cardHideAmount" to card.hideAmount,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            try {
+                docRef.set(payload).await()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (isPermissionDenied(e)) {
+                    ensureAuthenticatedUid(forceRefresh = true)
+                    docRef.set(payload).await()
+                } else {
+                    throw e
+                }
+            }
+            Result.success(
+                RemoteDailyMoment(
+                    momentId = momentId,
+                    authorUid = uid,
+                    authorName = safeName,
+                    authorFriendCode = authorFriendCode,
+                    imageUrl = "",
+                    caption = cleanCaption,
+                    dayKey = dayKey,
+                    visibleToUids = visible,
+                    statusType = SocialConstants.STATUS_APP_CARD,
+                    cardCategory = card.category,
+                    cardTitle = cleanTitle,
+                    cardSubtitle = cleanSubtitle,
+                    cardMetric = cleanMetric,
+                    cardHideAmount = card.hideAmount
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun toggleMomentReaction(
         momentId: String,
         currentReactions: Map<String, String>,
@@ -869,6 +961,11 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
                 replyToSenderName = data["replyToSenderName"] as? String,
                 replyToText = data["replyToText"] as? String,
                 replyToType = data["replyToType"] as? String,
+                cardCategory = data["cardCategory"] as? String,
+                cardTitle = data["cardTitle"] as? String,
+                cardSubtitle = data["cardSubtitle"] as? String,
+                cardMetric = data["cardMetric"] as? String,
+                cardHideAmount = data["cardHideAmount"] as? Boolean ?: false,
                 createdAt = data["createdAt"] as? com.google.firebase.Timestamp
             )
         } catch (_: Exception) {
@@ -897,6 +994,12 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
                 dayKey = data["dayKey"] as? String ?: "",
                 visibleToUids = visible,
                 reactions = reactions,
+                statusType = data["statusType"] as? String ?: SocialConstants.STATUS_PHOTO,
+                cardCategory = data["cardCategory"] as? String,
+                cardTitle = data["cardTitle"] as? String,
+                cardSubtitle = data["cardSubtitle"] as? String,
+                cardMetric = data["cardMetric"] as? String,
+                cardHideAmount = data["cardHideAmount"] as? Boolean ?: false,
                 createdAt = data["createdAt"] as? com.google.firebase.Timestamp
             )
         } catch (_: Exception) {

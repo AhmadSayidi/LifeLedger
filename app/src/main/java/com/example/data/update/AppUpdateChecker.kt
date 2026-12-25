@@ -181,6 +181,8 @@ class AppUpdateChecker(
     }
 
     companion object {
+        const val CURRENT_VERSION_CHANGELOG =
+            "Perbaikan room chat & status ala WhatsApp, fitur Bagikan Data App (opt-in) ke chat & status, perbaikan Split Bill, dan stabilitas Firestore."
         private const val PREFS_NAME = "lifeledger_update_prefs"
         private const val KEY_CACHED_REPO_SLUG = "cached_github_repo_slug"
         private val REPO_SLUG_REGEX = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")

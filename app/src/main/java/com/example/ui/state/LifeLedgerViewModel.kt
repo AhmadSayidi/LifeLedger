@@ -2240,6 +2240,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                 SocialConstants.MSG_VOICE -> "🎤 Voice Note"
                 SocialConstants.MSG_MOOD -> "Mood: ${msg.moodLabel ?: "Harian"}"
                 SocialConstants.MSG_SPLIT_BILL -> "Split Bill: ${msg.splitBillTitle ?: msg.text}"
+                SocialConstants.MSG_APP_CARD -> msg.cardTitle?.ifBlank { "Kartu Data App" } ?: "Kartu Data App"
                 else -> msg.text
             }.take(160)
         }
@@ -2276,7 +2277,13 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         val uid = _socialState.value.uid
         if (uid.isBlank() || moment.authorUid.isBlank() || moment.authorUid == uid) return@launch
         val senderName = _socialState.value.displayName.ifBlank { "Pengguna" }
-        val statusPreview = moment.caption.trim().ifBlank { "Status Foto" }.take(160)
+        val statusPreview = if (moment.statusType == SocialConstants.STATUS_APP_CARD) {
+            val title = moment.cardTitle?.trim().orEmpty().ifBlank { "Kartu Data App" }
+            val metric = if (!moment.cardHideAmount) moment.cardMetric?.trim().orEmpty() else ""
+            if (metric.isNotEmpty()) "$title • $metric" else title
+        } else {
+            moment.caption.trim().ifBlank { "Status Foto" }
+        }.take(160)
         chatSplitRepo.sendChatMessage(
             friendUid = moment.authorUid,
             senderName = senderName,
@@ -2420,6 +2427,73 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             } else {
                 _chatError.value = msg
             }
+        }
+    }
+
+    fun sendChatAppCard(
+        friendUid: String,
+        card: com.example.data.social.ShareableAppCard,
+        note: String = "",
+        onSuccess: () -> Unit = {}
+    ) = viewModelScope.launch {
+        val social = _socialState.value
+        if (!social.isSignedIn || social.uid.isBlank()) {
+            _toastMessage.emit("Silakan masuk dengan Google terlebih dahulu di tab Sosial.")
+            return@launch
+        }
+        val senderName = social.displayName.ifBlank { "Pengguna" }
+        val finalMetric = if (card.hideAmount) "" else card.metricText.trim()
+        chatSplitRepo.sendChatMessage(
+            friendUid = friendUid,
+            senderName = senderName,
+            messageType = SocialConstants.MSG_APP_CARD,
+            text = note.trim().take(200),
+            cardCategory = card.category,
+            cardTitle = card.title.trim(),
+            cardSubtitle = card.subtitle.trim(),
+            cardMetric = finalMetric,
+            cardHideAmount = card.hideAmount
+        ).onSuccess {
+            onSuccess()
+            _toastMessage.emit("Kartu berhasil dikirim ke chat!")
+        }.onFailure { err ->
+            val msg = friendlyFirestoreMessage(err)
+            if (_chatError.value == null) {
+                _toastMessage.emit(msg)
+            } else {
+                _chatError.value = msg
+            }
+        }
+    }
+
+    fun postAppCardDailyMoment(
+        card: com.example.data.social.ShareableAppCard,
+        caption: String = "",
+        onSuccess: () -> Unit = {}
+    ) = viewModelScope.launch {
+        val social = _socialState.value
+        if (!social.isSignedIn || social.uid.isBlank()) {
+            _toastMessage.emit("Silakan masuk dengan Google terlebih dahulu di tab Sosial.")
+            return@launch
+        }
+        _isUploadingMoment.value = true
+        _momentUploadProgress.value = 0.5f
+        val res = chatSplitRepo.postAppCardDailyMoment(
+            authorName = social.displayName.ifBlank { "Pengguna LifeLedger" },
+            authorFriendCode = social.friendCode,
+            acceptedFriendUids = social.acceptedRequestUids,
+            card = card,
+            caption = caption
+        )
+        _isUploadingMoment.value = false
+        _momentUploadProgress.value = 0f
+        res.onSuccess {
+            onSuccess()
+            _toastMessage.emit("Kartu berhasil dibagikan ke Status & Story!")
+        }.onFailure { err ->
+            val msg = err.message?.takeIf { it.isNotBlank() && err !is FirebaseFirestoreException }
+                ?: friendlyFirestoreMessage(err)
+            _toastMessage.emit("Gagal membagikan ke Status: $msg")
         }
     }
 

@@ -864,12 +864,21 @@ fun SettingsScreen(
                         .testTag("settings_version_footer"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "LifeLedger v${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "LifeLedger v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = com.example.data.update.AppUpdateChecker.CURRENT_VERSION_CHANGELOG,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
         }
