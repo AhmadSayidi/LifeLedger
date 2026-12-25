@@ -72,6 +72,7 @@ import com.example.ui.components.LedgerCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.domain.usecase.GamificationEngine
+import com.example.domain.usecase.HabitStreakCalculator
 import com.example.ui.gamification.DailyMissionsPreviewCard
 import com.example.ui.gamification.GamificationMiniBanner
 import com.example.ui.gamification.StreakFreezeUsedBanner
@@ -533,7 +534,15 @@ private fun HabitTabContent(
         val offsetFromMonday = if (dow == Calendar.SUNDAY) 6 else dow - Calendar.MONDAY
         (0..6).map { shiftIsoDate(today, it - offsetFromMonday) }.toSet()
     }
-    val totalStreak = state.life.habits.sumOf { it.currentStreak }
+    val activeHabitIds = remember(state.life.habits) { state.life.habits.map { it.id }.toSet() }
+    val globalStreak = remember(state.life.habitLogs, activeHabitIds, today) {
+        HabitStreakCalculator.computeGlobalStreak(
+            logs = state.life.habitLogs,
+            activeHabitIds = activeHabitIds,
+            referenceDate = today
+        ).currentStreak
+    }
+    val totalStreak = globalStreak
     val globalFreezes = state.gamification.profile.streakFreezes
 
     LazyColumn(
@@ -603,7 +612,8 @@ private fun HabitTabContent(
                 logs = state.life.habitLogs,
                 onToggleHabitForDate = onToggleHabitForDate,
                 onToggleFreezeForDate = onToggleFreezeForDate,
-                onMarkVacationLeave = onMarkVacationLeave
+                onMarkVacationLeave = onMarkVacationLeave,
+                onOpenRewardShopDialog = onOpenRewardShopDialog
             )
         }
 
@@ -670,12 +680,14 @@ private fun HabitTabContent(
                         }
                         IconButton(
                             onClick = { onIncrementHabitProgress(habit.id, today) },
+                            enabled = !targetReached,
                             modifier = Modifier.testTag("habit_inc_${habit.id}")
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Add,
-                                contentDescription = "Tambah progres kebiasaan",
-                                tint = MaterialTheme.colorScheme.primary,
+                                contentDescription = if (targetReached) "Target tercapai" else "Tambah progres kebiasaan",
+                                tint = if (targetReached) MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
                             )
                         }

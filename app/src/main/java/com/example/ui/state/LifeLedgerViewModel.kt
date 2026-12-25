@@ -56,6 +56,7 @@ import com.example.data.local.entity.GamificationEventEntity
 import com.example.data.local.entity.GamificationProfileEntity
 import com.example.data.social.MediaUploadItem
 import com.example.data.social.RemoteChatMessage
+import com.example.data.social.RemoteChatSummary
 import com.example.data.social.RemoteDailyMoment
 import com.example.data.social.RemoteFriendEntry
 import com.example.data.social.RemoteFriendRequest
@@ -88,6 +89,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -98,6 +100,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -145,6 +148,9 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
 
     private val _pendingChatUploads = MutableStateFlow<List<MediaUploadItem>>(emptyList())
     val pendingChatUploads: StateFlow<List<MediaUploadItem>> = _pendingChatUploads.asStateFlow()
+
+    private val _chatSummaries = MutableStateFlow<List<RemoteChatSummary>>(emptyList())
+    val chatSummaries: StateFlow<List<RemoteChatSummary>> = _chatSummaries.asStateFlow()
 
     private val _dailyMoments = MutableStateFlow<List<RemoteDailyMoment>>(emptyList())
     val dailyMoments: StateFlow<List<RemoteDailyMoment>> = _dailyMoments.asStateFlow()
@@ -463,11 +469,13 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
 
     fun markDayAsVacationLeave(isoDate: String, reason: String) = viewModelScope.launch {
         repo.setDateVacationFreezeForAllHabits(isoDate, reason)
-        WidgetUpdater.refreshAll(container.appContext)
-        _toastMessage.emit(
-            if (reason.isBlank()) "Penanda libur/cuti pada $isoDate dihapus."
-            else "Tanggal $isoDate ditandai sebagai ${reason.lowercase().replaceFirstChar { it.uppercase() }} (streak aman)."
-        )
+            .onSuccess { message ->
+                WidgetUpdater.refreshAll(container.appContext)
+                _toastMessage.emit(message)
+            }
+            .onFailure { err ->
+                _toastMessage.emit(err.message ?: "Tidak dapat memperbarui status Libur/Sakit/Cuti.")
+            }
     }
 
     fun saveNewPin(pin: String) = viewModelScope.launch {
@@ -936,7 +944,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         _toastMessage.emit("[Debug] +$amount Koin ditambahkan.")
     }
 
-    // --- In-App Auto Update Checker (Firestore app_config/latest) ---
+    // --- In-App Auto Update Checker (GitHub Releases + Firestore fallback) ---
     fun checkForAppUpdate(manual: Boolean = false) = viewModelScope.launch {
         container.appUpdateChecker.checkForUpdate()
             .onSuccess { updateInfo ->
@@ -948,7 +956,9 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             }
             .onFailure { err ->
                 if (manual) {
-                    _toastMessage.emit("Gagal memeriksa update: ${friendlyFirestoreMessage(err)}")
+                    val msg = if (err is FirebaseFirestoreException) friendlyFirestoreMessage(err)
+                    else err.message?.takeIf { it.isNotBlank() } ?: "Koneksi bermasalah"
+                    _toastMessage.emit("Gagal memeriksa update: $msg")
                 }
             }
     }
@@ -1327,22 +1337,34 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun incrementHabitProgress(habitId: Long, isoDate: String = todayIsoDate()) = viewModelScope.launch {
+        if (isoDate != todayIsoDate()) {
+            _toastMessage.emit("Riwayat terkunci — hanya hari ini yang dapat diubah.")
+            return@launch
+        }
+        val habit = uiState.value.life.habits.firstOrNull { it.id == habitId }
         val (progress, reached) = repo.incrementHabitProgress(habitId, isoDate)
         WidgetUpdater.refreshAll(container.appContext)
-        val habit = uiState.value.life.habits.firstOrNull { it.id == habitId }
         if (habit != null && habit.targetPeriod == "DAILY" && progress == habit.targetCount.coerceAtLeast(1) && reached) {
             _toastMessage.emit("Target ${habit.name} tercapai! Streak aman! 🔥")
         }
     }
 
     fun toggleHabitForDate(habitId: Long, isoDate: String = todayIsoDate()) = viewModelScope.launch {
-        repo.toggleHabitForDate(habitId, isoDate)
+        val changed = repo.toggleHabitForDate(habitId, isoDate)
+        if (!changed && isoDate != todayIsoDate()) {
+            _toastMessage.emit("Riwayat terkunci — hanya hari ini yang dapat diubah.")
+            return@launch
+        }
         WidgetUpdater.refreshAll(container.appContext)
     }
 
     fun toggleHabitToday(habitId: Long) = toggleHabitForDate(habitId, todayIsoDate())
 
     fun toggleFreezeForDate(habitId: Long, isoDate: String) = viewModelScope.launch {
+        if (isoDate != todayIsoDate()) {
+            _toastMessage.emit("Riwayat terkunci — Freeze hanya bisa dipakai untuk hari ini.")
+            return@launch
+        }
         val wasFrozen = uiState.value.life.habitLogs.any { it.habitId == habitId && it.logDate == isoDate && it.isFrozen }
         val stockBefore = uiState.value.gamification.profile.streakFreezes
         val changed = repo.toggleFreezeForDate(habitId, isoDate)
@@ -1662,6 +1684,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         lastChatSummaryTimestamps.clear()
         hasLoadedInitialChatSummaries = false
         _splitBills.value = emptyList()
+        _chatSummaries.value = emptyList()
         _dailyMoments.value = emptyList()
         _pendingChatUploads.value = emptyList()
         _activeChatMessages.value = emptyList()
@@ -1675,6 +1698,21 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         if (uid.isBlank()) return
         friendsObserveJob = viewModelScope.launch {
             socialRepo.observeFriends(uid)
+                .retryWhen { error, attempt ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) return@retryWhen false
+                    if (fsError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && attempt >= 2L) {
+                        return@retryWhen false
+                    }
+                    _socialState.update {
+                        it.copy(errorMessage = friendlyFirestoreMessage(fsError ?: error))
+                    }
+                    val backoffMs = ((attempt + 1L) * 2_000L).coerceAtMost(15_000L)
+                    delay(backoffMs)
+                    true
+                }
                 .catch { error ->
                     val fsError = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
@@ -1691,10 +1729,32 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                             errorMessage = null
                         )
                     }
+                    // Hydrate active chat header if opened directly from notification before friends loaded
+                    val active = _activeChatFriend.value
+                    if (active != null) {
+                        friends.firstOrNull { it.friendUid == active.friendUid }?.let { fresh ->
+                            if (fresh != active) _activeChatFriend.value = fresh
+                        }
+                    }
                 }
         }
         friendRequestsObserveJob = viewModelScope.launch {
             socialRepo.observeFriendRequests(uid)
+                .retryWhen { error, attempt ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) return@retryWhen false
+                    if (fsError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && attempt >= 2L) {
+                        return@retryWhen false
+                    }
+                    _socialState.update {
+                        it.copy(errorMessage = friendlyFirestoreMessage(fsError ?: error))
+                    }
+                    val backoffMs = ((attempt + 1L) * 2_000L).coerceAtMost(15_000L)
+                    delay(backoffMs)
+                    true
+                }
                 .catch { error ->
                     val fsError = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
@@ -1711,8 +1771,11 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                     val sent = requests.filter {
                         it.fromUid == uid && it.status == SocialConstants.REQ_PENDING
                     }
-                    val acceptedUids = requests
-                        .filter { it.status == SocialConstants.REQ_ACCEPTED }
+                    val accepted = requests.filter {
+                        it.status == SocialConstants.REQ_ACCEPTED &&
+                            (it.fromUid == uid || it.toUid == uid)
+                    }
+                    val acceptedUids = accepted
                         .mapNotNull { req ->
                             when {
                                 req.fromUid == uid -> req.toUid
@@ -1742,6 +1805,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                         it.copy(
                             incomingRequests = incoming,
                             sentRequests = sent,
+                            acceptedRequests = accepted,
                             acceptedRequestUids = acceptedUids,
                             errorMessage = null
                         )
@@ -1754,6 +1818,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                     if (error is CancellationException) throw error
                 }
                 .collect { summaries ->
+                    _chatSummaries.value = summaries
                     if (!hasLoadedInitialChatSummaries) {
                         summaries.forEach { lastChatSummaryTimestamps[it.chatId] = it.updatedAtMillis }
                         hasLoadedInitialChatSummaries = true
@@ -2039,6 +2104,35 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         return openChatWithFriend(target)
     }
 
+    fun openChatByFriendUidDirect(friendUid: String, fallbackName: String = ""): Boolean {
+        val social = _socialState.value
+        val currentUid = social.uid.ifBlank {
+            try { Firebase.auth.currentUser?.uid.orEmpty() } catch (_: Exception) { "" }
+        }
+        if (currentUid.isBlank() || friendUid.isBlank()) return false
+        val matched = social.friends.firstOrNull { it.friendUid == friendUid }
+        val acceptedReq = social.acceptedRequests.firstOrNull {
+            it.fromUid == friendUid || it.toUid == friendUid
+        }
+        val target = matched ?: RemoteFriendEntry(
+            friendUid = friendUid,
+            friendCode = when {
+                acceptedReq?.fromUid == friendUid -> acceptedReq.fromFriendCode
+                acceptedReq?.toUid == friendUid -> acceptedReq.toFriendCode
+                else -> ""
+            },
+            displayName = fallbackName.ifBlank {
+                when {
+                    acceptedReq?.fromUid == friendUid -> acceptedReq.fromName
+                    acceptedReq?.toUid == friendUid -> acceptedReq.toName
+                    else -> "Teman"
+                }
+            }.ifBlank { "Teman" },
+            status = SocialConstants.REQ_ACCEPTED
+        )
+        return openChatWithFriendInternal(currentUid, target)
+    }
+
     fun openChatWithFriend(friend: RemoteFriendEntry): Boolean {
         val currentUid = _socialState.value.uid
         if (currentUid.isBlank()) return false
@@ -2048,6 +2142,10 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             }
             return false
         }
+        return openChatWithFriendInternal(currentUid, friend)
+    }
+
+    private fun openChatWithFriendInternal(currentUid: String, friend: RemoteFriendEntry): Boolean {
         _activeChatFriend.value = friend
         _activeChatMessages.value = emptyList()
         _friendLastReadAtMillis.value = null
@@ -2091,17 +2189,68 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         _chatError.value = null
     }
 
-    fun sendChatText(friendUid: String, text: String) = viewModelScope.launch {
+    fun sendChatText(
+        friendUid: String,
+        text: String,
+        replyTo: RemoteChatMessage? = null
+    ) = viewModelScope.launch {
         val senderName = _socialState.value.displayName.ifBlank { "Pengguna" }
+        val replySnippet = replyTo?.let { msg ->
+            when (msg.messageType) {
+                SocialConstants.MSG_STICKER -> {
+                    val s = com.example.data.social.ChatStickerPack.findById(msg.text)
+                    if (s != null) "${s.emoji} ${s.label}" else "Stiker"
+                }
+                SocialConstants.MSG_IMAGE -> msg.text.ifBlank { "📷 Foto" }
+                SocialConstants.MSG_VOICE -> "🎤 Voice Note"
+                SocialConstants.MSG_MOOD -> "Mood: ${msg.moodLabel ?: "Harian"}"
+                SocialConstants.MSG_SPLIT_BILL -> "Split Bill: ${msg.splitBillTitle ?: msg.text}"
+                else -> msg.text
+            }.take(160)
+        }
+        val replySender = replyTo?.let { msg ->
+            if (msg.senderUid == _socialState.value.uid) "Kamu"
+            else msg.senderName.ifBlank { "Teman" }
+        }
         chatSplitRepo.sendChatMessage(
             friendUid = friendUid,
             senderName = senderName,
             messageType = SocialConstants.MSG_TEXT,
-            text = text
+            text = text,
+            replyToMessageId = replyTo?.messageId,
+            replyToSenderName = replySender,
+            replyToText = replySnippet,
+            replyToType = replyTo?.messageType
         ).onFailure { err ->
             val msg = friendlyFirestoreMessage(err)
             _chatError.value = msg
             _toastMessage.emit(msg)
+        }
+    }
+
+    fun replyToDailyMoment(
+        moment: RemoteDailyMoment,
+        replyText: String
+    ) = viewModelScope.launch {
+        val cleanReply = replyText.trim()
+        if (cleanReply.isEmpty()) return@launch
+        val uid = _socialState.value.uid
+        if (uid.isBlank() || moment.authorUid.isBlank() || moment.authorUid == uid) return@launch
+        val senderName = _socialState.value.displayName.ifBlank { "Pengguna" }
+        val statusPreview = moment.caption.trim().ifBlank { "Status Foto" }.take(160)
+        chatSplitRepo.sendChatMessage(
+            friendUid = moment.authorUid,
+            senderName = senderName,
+            messageType = SocialConstants.MSG_TEXT,
+            text = cleanReply,
+            replyToMessageId = moment.momentId,
+            replyToSenderName = moment.authorName.ifBlank { "Teman" },
+            replyToText = statusPreview,
+            replyToType = SocialConstants.REPLY_TYPE_STATUS
+        ).onSuccess {
+            _toastMessage.emit("Balasan terkirim ke ${moment.authorName.ifBlank { "teman" }}.")
+        }.onFailure { err ->
+            _toastMessage.emit(friendlyFirestoreMessage(err))
         }
     }
 
@@ -2398,6 +2547,19 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             }
             .onFailure { err ->
                 _toastMessage.emit(friendlyFirestoreMessage(err))
+            }
+    }
+
+    fun deleteSplitBill(bill: RemoteSplitBill) = viewModelScope.launch {
+        chatSplitRepo.deleteSplitBill(bill.billId)
+            .onSuccess {
+                _splitBills.update { current -> current.filterNot { it.billId == bill.billId } }
+                _toastMessage.emit("Split Bill \"${bill.title}\" dihapus.")
+            }
+            .onFailure { err ->
+                val msg = err.message?.takeIf { it.isNotBlank() && err !is FirebaseFirestoreException }
+                    ?: friendlyFirestoreMessage(err)
+                _toastMessage.emit(msg)
             }
     }
 

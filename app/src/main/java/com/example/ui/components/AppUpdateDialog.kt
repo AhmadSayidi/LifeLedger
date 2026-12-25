@@ -66,7 +66,7 @@ fun AppUpdateDialog(
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = "v${BuildConfig.VERSION_NAME} → v${info.latestVersionName}",
+                        text = "v${BuildConfig.VERSION_NAME} → v${info.latestVersionName} • ${info.sourceLabel}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )

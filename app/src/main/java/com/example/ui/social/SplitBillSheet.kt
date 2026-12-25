@@ -21,14 +21,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -289,11 +292,13 @@ fun SplitBillCard(
     accounts: List<AccountEntity>,
     onMarkWaitingPaid: () -> Unit,
     onConfirmParticipantPaid: (participantUid: String, receiveAccountId: Long?) -> Unit,
-    onShareWhatsApp: () -> Unit
+    onShareWhatsApp: () -> Unit,
+    onDeleteBill: (() -> Unit)? = null
 ) {
     val isCreator = bill.creatorUid == currentUid
     val isSettled = bill.overallStatus == SocialConstants.BILL_SETTLED
     var confirmTargetUid by remember { mutableStateOf<String?>(null) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     LedgerCard(
         containerColor = if (isSettled) MaterialTheme.colorScheme.surfaceContainerLow
@@ -328,11 +333,29 @@ fun SplitBillCard(
                         )
                     }
                 }
-                StatusPill(
-                    text = if (isSettled) "Lunas" else "Aktif",
-                    textColor = if (isSettled) Color(0xFF145A32) else MaterialTheme.colorScheme.onPrimaryContainer,
-                    containerColor = if (isSettled) Color(0xFFD4EFDF) else MaterialTheme.colorScheme.primaryContainer
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    StatusPill(
+                        text = if (isSettled) "Lunas" else "Aktif",
+                        textColor = if (isSettled) Color(0xFF145A32) else MaterialTheme.colorScheme.onPrimaryContainer,
+                        containerColor = if (isSettled) Color(0xFFD4EFDF) else MaterialTheme.colorScheme.primaryContainer
+                    )
+                    if (isCreator && onDeleteBill != null) {
+                        IconButton(
+                            onClick = { showDeleteConfirm = true },
+                            modifier = Modifier.testTag("split_bill_delete_btn_${bill.billId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = "Hapus Split Bill",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             if (bill.taxOrFeeAmount > 0L) {
@@ -478,6 +501,34 @@ fun SplitBillCard(
             },
             dismissButton = {
                 TextButton(onClick = { confirmTargetUid = null }) { Text("Batal") }
+            }
+        )
+    }
+
+    if (showDeleteConfirm && onDeleteBill != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Hapus Split Bill?") },
+            text = {
+                Text(
+                    text = "Split Bill \"${bill.title}\" akan dihapus permanen dari daftar untuk semua peserta.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteBill()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("split_bill_delete_confirm_btn")
+                ) {
+                    Text("Hapus")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Batal") }
             }
         )
     }

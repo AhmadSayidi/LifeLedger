@@ -162,6 +162,10 @@ service cloud.firestore {
         (!('editedAt' in data) || data.editedAt == null || data.editedAt is timestamp) &&
         (!('isDeleted' in data) || data.isDeleted is bool) &&
         (!('deletedAt' in data) || data.deletedAt == null || data.deletedAt is timestamp) &&
+        (!('replyToMessageId' in data) || data.replyToMessageId == null || (data.replyToMessageId is string && data.replyToMessageId.size() <= 128)) &&
+        (!('replyToSenderName' in data) || data.replyToSenderName == null || (data.replyToSenderName is string && data.replyToSenderName.size() <= 60)) &&
+        (!('replyToText' in data) || data.replyToText == null || (data.replyToText is string && data.replyToText.size() <= 200)) &&
+        (!('replyToType' in data) || data.replyToType == null || (data.replyToType is string && data.replyToType.size() <= 24)) &&
         data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
@@ -254,13 +258,26 @@ service cloud.firestore {
         allow update: if isValidFriendEntry(incoming(), userId, friendUid) &&
           isValidId(userId) &&
           isValidId(friendUid) &&
-          isOwner(userId) &&
           incoming().friendUid == existing().friendUid &&
           incoming().friendCode == existing().friendCode &&
-          incoming().addedAt == existing().addedAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'status', 'level', 'totalXp', 'weeklyXp', 'currentStreak', 'weekKey', 'updatedAt'
-          ]);
+          (
+            (
+              isOwner(userId) &&
+              incoming().addedAt == existing().addedAt &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'status', 'level', 'totalXp', 'weeklyXp', 'currentStreak', 'weekKey', 'updatedAt'
+              ])
+            ) ||
+            (
+              isSignedIn() &&
+              request.auth.uid == friendUid &&
+              hasAcceptedRequestAfter(userId, friendUid) &&
+              incoming().status == 'ACCEPTED' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'status', 'level', 'totalXp', 'weeklyXp', 'currentStreak', 'weekKey', 'addedAt', 'updatedAt'
+              ])
+            )
+          );
 
         allow delete: if isValidId(userId) && isValidId(friendUid) && (isOwner(userId) || (isSignedIn() && request.auth.uid == friendUid));
       }
@@ -433,7 +450,9 @@ service cloud.firestore {
             'senderUid', 'senderName', 'participantUids', 'messageType', 'text',
             'moodLevel', 'moodLabel', 'splitBillId', 'splitBillTitle', 'splitBillTotal',
             'mediaUrl', 'mediaPath', 'mediaDurationMs', 'reactions',
-            'isEdited', 'editedAt', 'isDeleted', 'deletedAt', 'createdAt'
+            'isEdited', 'editedAt', 'isDeleted', 'deletedAt',
+            'replyToMessageId', 'replyToSenderName', 'replyToText', 'replyToType',
+            'createdAt'
           ]) &&
           isValidChatMessage(incoming()) &&
           incoming().senderUid == request.auth.uid &&

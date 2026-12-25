@@ -775,24 +775,63 @@ class LifeLedgerRepository(private val db: AppDatabase) {
 
     suspend fun incrementHabitProgress(habitId: Long, isoDate: String = todayIsoDate()): Pair<Int, Boolean> =
         db.withTransaction {
+            val today = todayIsoDate()
+            if (isoDate != today) {
+                return@withTransaction (0 to false)
+            }
             val habit = db.habitDao().getHabitById(habitId) ?: return@withTransaction (0 to false)
             val existing = db.habitDao().getLogForDate(habitId, isoDate)
-            val dailyGoal = if (habit.targetPeriod == "DAILY") habit.targetCount.coerceAtLeast(1) else 1
+            val period = habit.targetPeriod.uppercase()
+            val targetCount = habit.targetCount.coerceAtLeast(1)
 
-            val currentProgress = when {
+            val currentDayProgress = when {
                 existing == null -> 0
                 existing.progressCount > 0 -> existing.progressCount
                 existing.completed -> 1
                 else -> 0
             }
-            val nextProgress = currentProgress + 1
-            val reachedCompleted = if (habit.targetPeriod == "DAILY") {
-                nextProgress >= dailyGoal
+
+            if (period == "DAILY") {
+                if (currentDayProgress >= targetCount) {
+                    return@withTransaction (targetCount to true)
+                }
+            } else {
+                val allHabitLogs = db.habitDao().getProtectedLogsForHabit(habitId)
+                val periodTotal = when (period) {
+                    "WEEKLY" -> {
+                        val cal = java.util.Calendar.getInstance()
+                        val dow = cal.get(java.util.Calendar.DAY_OF_WEEK)
+                        val offsetFromMonday = if (dow == java.util.Calendar.SUNDAY) 6 else dow - java.util.Calendar.MONDAY
+                        val weekDates = (0..6).map { com.example.core.util.shiftIsoDate(today, it - offsetFromMonday) }.toSet()
+                        allHabitLogs.filter { it.logDate in weekDates }.sumOf { log ->
+                            if (log.progressCount > 0) log.progressCount else if (log.completed) 1 else 0
+                        }
+                    }
+                    "MONTHLY" -> {
+                        val monthPrefix = today.take(7)
+                        allHabitLogs.filter { it.logDate.startsWith(monthPrefix) }.sumOf { log ->
+                            if (log.progressCount > 0) log.progressCount else if (log.completed) 1 else 0
+                        }
+                    }
+                    else -> currentDayProgress
+                }
+                if (periodTotal >= targetCount) {
+                    return@withTransaction (currentDayProgress to true)
+                }
+            }
+
+            val nextProgress = if (period == "DAILY") {
+                (currentDayProgress + 1).coerceAtMost(targetCount)
+            } else {
+                currentDayProgress + 1
+            }
+            val reachedCompleted = if (period == "DAILY") {
+                nextProgress >= targetCount
             } else {
                 true
             }
 
-            if (existing != null && existing.isFrozen && !existing.completed) {
+            if (existing != null && existing.isFrozen && !existing.completed && existing.freezeReason.isBlank()) {
                 val profile = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
                 db.gamificationDao().upsertProfile(
                     profile.copy(
@@ -809,13 +848,14 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                     logDate = isoDate,
                     completed = reachedCompleted,
                     isFrozen = false,
+                    freezeReason = "",
                     progressCount = nextProgress,
                     completedAt = System.currentTimeMillis()
                 )
             )
             recalculateHabitStreakLocked(habitId)
             val becameCompleted = (existing?.completed != true) && reachedCompleted
-            if (becameCompleted && isoDate == todayIsoDate()) {
+            if (becameCompleted && isoDate == today) {
                 awardGamificationLocked(
                     eventType = GamificationEngine.EVENT_HABIT_DONE,
                     xp = 15,
@@ -826,8 +866,10 @@ class LifeLedgerRepository(private val db: AppDatabase) {
             nextProgress to reachedCompleted
         }
 
-    suspend fun toggleHabitForDate(habitId: Long, isoDate: String = todayIsoDate()) {
-        db.withTransaction {
+    suspend fun toggleHabitForDate(habitId: Long, isoDate: String = todayIsoDate()): Boolean {
+        val today = todayIsoDate()
+        if (isoDate != today) return false
+        return db.withTransaction {
             val habit = db.habitDao().getHabitById(habitId)
             val existing = db.habitDao().getLogForDate(habitId, isoDate)
             val fullCount = if (habit?.targetPeriod == "DAILY") (habit.targetCount.coerceAtLeast(1)) else 1
@@ -849,28 +891,31 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                     false
                 }
                 existing.isFrozen -> {
-                    // Switching from frozen to completed refunds the global Streak Freeze token
+                    // Switching from frozen to completed refunds token only if it was a token Freeze (not Libur/Sakit/Cuti)
                     db.habitDao().insertLog(
                         existing.copy(
                             completed = true,
                             isFrozen = false,
-                            progressCount = maxOf(existing.progressCount, fullCount)
+                            freezeReason = "",
+                            progressCount = maxOf(existing.progressCount, fullCount).coerceAtMost(fullCount)
                         )
                     )
-                    val profile = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
-                    db.gamificationDao().upsertProfile(
-                        profile.copy(
-                            streakFreezes = (profile.streakFreezes + 1).coerceAtMost(GamificationEngine.MAX_STREAK_FREEZES),
-                            updatedAt = System.currentTimeMillis()
+                    if (existing.freezeReason.isBlank()) {
+                        val profile = db.gamificationDao().getProfileOnce() ?: GamificationProfileEntity()
+                        db.gamificationDao().upsertProfile(
+                            profile.copy(
+                                streakFreezes = (profile.streakFreezes + 1).coerceAtMost(GamificationEngine.MAX_STREAK_FREEZES),
+                                updatedAt = System.currentTimeMillis()
+                            )
                         )
-                    )
+                    }
                     true
                 }
                 else -> {
                     db.habitDao().insertLog(
                         existing.copy(
                             completed = true,
-                            progressCount = maxOf(existing.progressCount, fullCount),
+                            progressCount = maxOf(existing.progressCount, fullCount).coerceAtMost(fullCount),
                             completedAt = System.currentTimeMillis()
                         )
                     )
@@ -878,7 +923,7 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                 }
             }
             recalculateHabitStreakLocked(habitId)
-            if (completedNow && isoDate == todayIsoDate()) {
+            if (completedNow && isoDate == today) {
                 awardGamificationLocked(
                     eventType = GamificationEngine.EVENT_HABIT_DONE,
                     xp = 15,
@@ -886,10 +931,13 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                     maxPerDay = GamificationEngine.MAX_HABIT_REWARDS_PER_DAY
                 )
             }
+            true
         }
     }
 
     suspend fun toggleFreezeForDate(habitId: Long, isoDate: String): Boolean {
+        val today = todayIsoDate()
+        if (isoDate != today) return false
         return db.withTransaction {
             db.habitDao().getHabitById(habitId) ?: return@withTransaction false
             val existing = db.habitDao().getLogForDate(habitId, isoDate)
@@ -897,12 +945,14 @@ class LifeLedgerRepository(private val db: AppDatabase) {
             when {
                 existing != null && existing.isFrozen -> {
                     db.habitDao().deleteLog(habitId, isoDate)
-                    db.gamificationDao().upsertProfile(
-                        profile.copy(
-                            streakFreezes = (profile.streakFreezes + 1).coerceAtMost(GamificationEngine.MAX_STREAK_FREEZES),
-                            updatedAt = System.currentTimeMillis()
+                    if (existing.freezeReason.isBlank()) {
+                        db.gamificationDao().upsertProfile(
+                            profile.copy(
+                                streakFreezes = (profile.streakFreezes + 1).coerceAtMost(GamificationEngine.MAX_STREAK_FREEZES),
+                                updatedAt = System.currentTimeMillis()
+                            )
                         )
-                    )
+                    }
                     recalculateHabitStreakLocked(habitId)
                     true
                 }
@@ -918,13 +968,14 @@ class LifeLedgerRepository(private val db: AppDatabase) {
                             habitId = habitId,
                             logDate = isoDate,
                             completed = false,
-                            isFrozen = true
+                            isFrozen = true,
+                            freezeReason = ""
                         )
                     )
                     db.gamificationDao().upsertProfile(
                         profile.copy(
                             streakFreezes = (profile.streakFreezes - 1).coerceAtLeast(0),
-                            lastFreezeUsedDate = todayIsoDate(),
+                            lastFreezeUsedDate = today,
                             updatedAt = System.currentTimeMillis()
                         )
                     )
@@ -936,43 +987,82 @@ class LifeLedgerRepository(private val db: AppDatabase) {
     }
 
     /**
-     * Marks/clears a calendar date as Libur / Sakit / Cuti across all active habits
-     * so streaks are preserved without consuming limited freeze tokens.
+     * Marks/clears today's date as Libur / Sakit / Cuti across all active habits
+     * with a shared monthly quota of MAX_MONTHLY_LEAVE_DAYS (4 days/month).
      */
-    suspend fun setDateVacationFreezeForAllHabits(isoDate: String, reason: String) {
-        db.withTransaction {
+    suspend fun setDateVacationFreezeForAllHabits(isoDate: String, reason: String): Result<String> {
+        val today = todayIsoDate()
+        if (isoDate != today) {
+            return Result.failure(IllegalStateException("Hanya tanggal hari ini yang dapat diubah."))
+        }
+        return db.withTransaction {
             val habits = db.habitDao().getAllHabitsOnce().filter { !it.isArchived }
             val normalizedReason = reason.trim().uppercase()
-            habits.forEach { habit ->
-                val existing = db.habitDao().getLogForDate(habit.id, isoDate)
-                if (normalizedReason.isBlank()) {
+            val allLogs = db.habitDao().getAllLogsOnce()
+            val monthPrefix = isoDate.take(7)
+
+            if (normalizedReason.isBlank()) {
+                habits.forEach { habit ->
+                    val existing = db.habitDao().getLogForDate(habit.id, isoDate)
                     if (existing != null && existing.isFrozen && !existing.completed && existing.freezeReason.isNotBlank()) {
                         db.habitDao().deleteLog(habit.id, isoDate)
                         recalculateHabitStreakLocked(habit.id)
                     }
-                } else {
-                    if (existing == null) {
-                        db.habitDao().insertLog(
-                            HabitLogEntity(
-                                habitId = habit.id,
-                                logDate = isoDate,
-                                completed = false,
-                                isFrozen = true,
-                                freezeReason = normalizedReason
-                            )
+                }
+                val usedAfter = HabitStreakCalculator.countMonthlyLeaveDates(
+                    db.habitDao().getAllLogsOnce(),
+                    monthPrefix
+                )
+                val remaining = (HabitStreakCalculator.MAX_MONTHLY_LEAVE_DAYS - usedAfter).coerceAtLeast(0)
+                return@withTransaction Result.success(
+                    "Penanda libur/cuti dihapus. Sisa kuota bulan ini: $remaining/${HabitStreakCalculator.MAX_MONTHLY_LEAVE_DAYS}."
+                )
+            }
+
+            val alreadyHasLeaveToday = allLogs.any {
+                it.logDate == isoDate && it.isFrozen && !it.completed && it.freezeReason.isNotBlank()
+            }
+            val usedThisMonth = HabitStreakCalculator.countMonthlyLeaveDates(allLogs, monthPrefix)
+            if (!alreadyHasLeaveToday && usedThisMonth >= HabitStreakCalculator.MAX_MONTHLY_LEAVE_DAYS) {
+                return@withTransaction Result.failure(
+                    IllegalStateException(
+                        "Kuota Libur/Sakit/Cuti bulan ini habis (0/${HabitStreakCalculator.MAX_MONTHLY_LEAVE_DAYS}). Gunakan item Freeze untuk menjaga streak."
+                    )
+                )
+            }
+
+            habits.forEach { habit ->
+                val existing = db.habitDao().getLogForDate(habit.id, isoDate)
+                if (existing == null) {
+                    db.habitDao().insertLog(
+                        HabitLogEntity(
+                            habitId = habit.id,
+                            logDate = isoDate,
+                            completed = false,
+                            isFrozen = true,
+                            freezeReason = normalizedReason
                         )
-                        recalculateHabitStreakLocked(habit.id)
-                    } else if (!existing.completed) {
-                        db.habitDao().insertLog(
-                            existing.copy(
-                                isFrozen = true,
-                                freezeReason = normalizedReason
-                            )
+                    )
+                    recalculateHabitStreakLocked(habit.id)
+                } else if (!existing.completed) {
+                    db.habitDao().insertLog(
+                        existing.copy(
+                            isFrozen = true,
+                            freezeReason = normalizedReason
                         )
-                        recalculateHabitStreakLocked(habit.id)
-                    }
+                    )
+                    recalculateHabitStreakLocked(habit.id)
                 }
             }
+            val usedAfter = HabitStreakCalculator.countMonthlyLeaveDates(
+                db.habitDao().getAllLogsOnce(),
+                monthPrefix
+            )
+            val remaining = (HabitStreakCalculator.MAX_MONTHLY_LEAVE_DAYS - usedAfter).coerceAtLeast(0)
+            val label = normalizedReason.lowercase().replaceFirstChar { it.uppercase() }
+            Result.success(
+                "Hari ini ditandai $label. Sisa kuota bulan ini: $remaining/${HabitStreakCalculator.MAX_MONTHLY_LEAVE_DAYS}."
+            )
         }
     }
 

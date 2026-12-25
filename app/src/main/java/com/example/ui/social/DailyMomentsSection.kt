@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,10 +36,15 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AddReaction
 import androidx.compose.material.icons.outlined.CameraAlt
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.AlertDialog
@@ -63,12 +69,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -134,8 +145,10 @@ fun DailyMomentsSection(
     uploadProgress: Float,
     onPostMoment: (Uri, String, () -> Unit) -> Unit,
     onToggleReaction: (RemoteDailyMoment, String) -> Unit,
+    onReplyToStory: (RemoteDailyMoment, String) -> Unit = { _, _ -> },
     onDeleteMoment: (RemoteDailyMoment) -> Unit,
-    onShowToast: (String) -> Unit
+    onShowToast: (String) -> Unit,
+    openCreateTrigger: Int = 0
 ) {
     val context = LocalContext.current
     var seenTokens by remember(currentUid) { mutableStateOf(loadSeenStoryTokens(context)) }
@@ -175,6 +188,12 @@ fun DailyMomentsSection(
     var cameraTempUri by remember { mutableStateOf<Uri?>(null) }
     var activeViewerIndex by remember { mutableStateOf<Int?>(null) }
     var showSourceDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openCreateTrigger) {
+        if (openCreateTrigger > 0 && !isUploading) {
+            showSourceDialog = true
+        }
+    }
 
     fun markStorySeen(moment: RemoteDailyMoment) {
         val token = storySeenToken(moment)
@@ -407,6 +426,7 @@ fun DailyMomentsSection(
                 currentUid = currentUid,
                 onMarkSeen = { markStorySeen(it) },
                 onToggleReaction = onToggleReaction,
+                onReplyToStory = onReplyToStory,
                 onAddOrReplaceStory = {
                     activeViewerIndex = null
                     showSourceDialog = true
@@ -538,19 +558,24 @@ private fun StoryViewerDialog(
     currentUid: String,
     onMarkSeen: (RemoteDailyMoment) -> Unit,
     onToggleReaction: (RemoteDailyMoment, String) -> Unit,
+    onReplyToStory: (RemoteDailyMoment, String) -> Unit,
     onAddOrReplaceStory: () -> Unit,
     onDeleteStory: (RemoteDailyMoment) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val focusManager = LocalFocusManager.current
     var currentIndex by remember { mutableIntStateOf(initialIndex) }
     val safeIndex = currentIndex.coerceIn(0, stories.lastIndex)
     val story = stories[safeIndex]
     val isMine = story.authorUid == currentUid
 
+    var replyDraft by remember(story.momentId) { mutableStateOf("") }
+    var isReplyFocused by remember { mutableStateOf(false) }
+    var showReactionBar by remember(story.momentId) { mutableStateOf(false) }
     var showEmojiPickerSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     val progressAnim = remember(safeIndex, story.momentId) { Animatable(0f) }
-    val isPaused = showEmojiPickerSheet || showDeleteConfirm
+    val isPaused = showEmojiPickerSheet || showDeleteConfirm || showReactionBar || isReplyFocused || replyDraft.isNotBlank()
 
     LaunchedEffect(story.momentId, story.createdAt) {
         onMarkSeen(story)
@@ -577,7 +602,10 @@ private fun StoryViewerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Box(
             modifier = Modifier
@@ -665,8 +693,18 @@ private fun StoryViewerDialog(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("story_viewer_close_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Tutup status",
+                            tint = Color.White
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .size(38.dp)
@@ -680,6 +718,7 @@ private fun StoryViewerDialog(
                             color = MaterialTheme.colorScheme.onPrimary
                         )
                     }
+                    Spacer(Modifier.width(4.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (isMine) "Status Saya" else story.authorName,
@@ -717,33 +756,24 @@ private fun StoryViewerDialog(
                             )
                         }
                     }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("story_viewer_close_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = "Tutup status",
-                            tint = Color.White
-                        )
-                    }
                 }
             }
 
-            // Bottom gradient scrim + caption + quick reactions
+            // Bottom gradient scrim + caption + inline WhatsApp reply bar
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
                         )
                     )
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 18.dp)
+                    .imePadding()
+                    .padding(horizontal = 14.dp, vertical = 14.dp)
                     .align(Alignment.BottomCenter),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (story.caption.isNotBlank()) {
                     Surface(
@@ -755,7 +785,7 @@ private fun StoryViewerDialog(
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
                         )
                     }
                 }
@@ -768,12 +798,121 @@ private fun StoryViewerDialog(
                     )
                 }
 
-                QuickReactionBar(
-                    visible = true,
-                    selectedEmoji = story.reactions[currentUid],
-                    onSelectEmoji = { emoji -> onToggleReaction(story, emoji) },
-                    onExpandEmojiPicker = { showEmojiPickerSheet = true }
-                )
+                if (isMine) {
+                    QuickReactionBar(
+                        visible = true,
+                        selectedEmoji = story.reactions[currentUid],
+                        onSelectEmoji = { emoji -> onToggleReaction(story, emoji) },
+                        onExpandEmojiPicker = { showEmojiPickerSheet = true }
+                    )
+                } else {
+                    if (showReactionBar) {
+                        QuickReactionBar(
+                            visible = true,
+                            selectedEmoji = story.reactions[currentUid],
+                            onSelectEmoji = { emoji ->
+                                onToggleReaction(story, emoji)
+                                showReactionBar = false
+                            },
+                            onExpandEmojiPicker = {
+                                showReactionBar = false
+                                showEmojiPickerSheet = true
+                            }
+                        )
+                    }
+
+                    fun submitStoryReply() {
+                        val trimmed = replyDraft.trim()
+                        if (trimmed.isNotEmpty()) {
+                            onReplyToStory(story, trimmed)
+                            replyDraft = ""
+                            focusManager.clearFocus()
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.White.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (replyDraft.isEmpty()) {
+                                        Text(
+                                            text = "Balas...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Color.White.copy(alpha = 0.78f)
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = replyDraft,
+                                        onValueChange = { replyDraft = it.take(300) },
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                                        cursorBrush = SolidColor(Color.White),
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(
+                                            capitalization = KeyboardCapitalization.Sentences,
+                                            imeAction = ImeAction.Send
+                                        ),
+                                        keyboardActions = KeyboardActions(
+                                            onSend = { submitStoryReply() }
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .onFocusChanged { isReplyFocused = it.isFocused }
+                                            .testTag("story_reply_input")
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { showReactionBar = !showReactionBar },
+                                    modifier = Modifier.testTag("story_reaction_toggle_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AddReaction,
+                                        contentDescription = "Beri reaksi cepat",
+                                        tint = Color.White
+                                    )
+                                }
+                            }
+                        }
+
+                        if (replyDraft.trim().isNotEmpty()) {
+                            Surface(
+                                onClick = { submitStoryReply() },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("story_reply_send_btn")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.Send,
+                                        contentDescription = "Kirim balasan status",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -105,6 +105,7 @@ import com.example.ui.social.CreateSplitBillDialog
 import com.example.ui.social.SocialScreen
 import com.example.ui.state.LifeLedgerViewModel
 import com.example.ui.theme.LifeLedgerTheme
+import kotlinx.coroutines.flow.collectLatest
 
 private enum class MainTab(
     val route: String,
@@ -262,6 +263,7 @@ private fun LifeLedgerRootScaffold(
     val state by vm.uiState.collectAsStateWithLifecycle()
     val socialState by vm.socialState.collectAsStateWithLifecycle()
     val splitBills by vm.splitBills.collectAsStateWithLifecycle()
+    val chatSummaries by vm.chatSummaries.collectAsStateWithLifecycle()
     val activeChatFriend by vm.activeChatFriend.collectAsStateWithLifecycle()
     val activeChatMessages by vm.activeChatMessages.collectAsStateWithLifecycle()
     val pendingChatUploads by vm.pendingChatUploads.collectAsStateWithLifecycle()
@@ -356,20 +358,21 @@ private fun LifeLedgerRootScaffold(
                     socialInitialTab = 1
                     overlay = OverlayRoute.SOCIAL
                     onConsumeSocialDeepLink()
-                } else if (targetUid.isNotBlank() && targetUid in socialState.acceptedRequestUids) {
-                    val opened = vm.openChatByFriendUid(targetUid, pendingSocialFriendName.orEmpty())
+                } else if (targetUid.isNotBlank()) {
+                    val opened = vm.openChatByFriendUidDirect(
+                        friendUid = targetUid,
+                        fallbackName = pendingSocialFriendName.orEmpty()
+                    )
                     if (opened) {
                         overlay = OverlayRoute.CHAT_ROOM
-                    }
-                    onConsumeSocialDeepLink()
-                } else if (targetUid.isNotBlank() && socialState.friends.isNotEmpty()) {
-                    // Fallback to Friends tab if friend isn't mutually accepted yet
-                    socialInitialTab = 1
-                    if (state.prefs.moduleSocialEnabled) {
-                        overlay = OverlayRoute.NONE
-                        currentTab = MainTab.SOCIAL
                     } else {
-                        overlay = OverlayRoute.SOCIAL
+                        socialInitialTab = 1
+                        if (state.prefs.moduleSocialEnabled) {
+                            overlay = OverlayRoute.NONE
+                            currentTab = MainTab.SOCIAL
+                        } else {
+                            overlay = OverlayRoute.SOCIAL
+                        }
                     }
                     onConsumeSocialDeepLink()
                 }
@@ -378,7 +381,8 @@ private fun LifeLedgerRootScaffold(
     }
 
     LaunchedEffect(Unit) {
-        vm.toastMessage.collect { message ->
+        vm.toastMessage.collectLatest { message ->
+            snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message)
         }
     }
@@ -544,11 +548,13 @@ private fun LifeLedgerRootScaffold(
                 snackbarHostState = snackbarHostState,
                 initialTab = socialInitialTab,
                 splitBills = splitBills,
+                chatSummaries = chatSummaries,
                 dailyMoments = dailyMoments,
                 isUploadingMoment = isUploadingMoment,
                 momentUploadProgress = momentUploadProgress,
                 onPostDailyMoment = { uri, caption, onDone -> vm.postDailyMoment(uri, caption, onDone) },
                 onToggleMomentReaction = { moment, emoji -> vm.toggleMomentReaction(moment, emoji) },
+                onReplyToDailyMoment = { moment, text -> vm.replyToDailyMoment(moment, text) },
                 onDeleteDailyMoment = { moment -> vm.deleteDailyMoment(moment) },
                 onAuthSucceeded = { vm.onSocialAuthSucceeded() },
                 onSignedOut = { vm.onSocialSignedOut() },
@@ -572,6 +578,7 @@ private fun LifeLedgerRootScaffold(
                 },
                 onMarkSplitBillWaitingPaid = { bill -> vm.markSplitBillWaitingPaid(bill) },
                 onConfirmSplitBillPaid = { bill, pUid, accId -> vm.confirmSplitBillPaid(bill, pUid, accId) },
+                onDeleteSplitBill = { bill -> vm.deleteSplitBill(bill) },
                 onShowToast = { msg -> vm.showInfoToast(msg) },
                 onBack = {
                     overlay = OverlayRoute.NONE
@@ -594,17 +601,19 @@ private fun LifeLedgerRootScaffold(
                 currentUid = socialState.uid,
                 friend = friend,
                 messages = activeChatMessages,
+                splitBills = splitBills,
                 pendingUploads = pendingChatUploads,
                 errorMessage = chatError,
                 friendLastReadAtMillis = friendLastReadAtMillis,
                 snackbarHostState = snackbarHostState,
-                onSendText = { msg -> vm.sendChatText(friend.friendUid, msg) },
+                onSendText = { msg, replyTo -> vm.sendChatText(friend.friendUid, msg, replyTo) },
                 onSendSticker = { stickerId -> vm.sendChatSticker(friend.friendUid, stickerId) },
                 onSendImage = { uri, caption -> vm.sendChatImage(friend.friendUid, uri, caption) },
                 onSendVoiceNote = { file, dur -> vm.sendChatVoiceNote(friend.friendUid, file, dur) },
                 onToggleReaction = { msg, emoji -> vm.toggleChatMessageReaction(friend.friendUid, msg, emoji) },
                 onEditMessage = { msg, newText -> vm.editChatMessage(friend.friendUid, msg, newText) },
                 onDeleteMessage = { msg -> vm.deleteChatMessage(friend.friendUid, msg) },
+                onDeleteSplitBill = { bill -> vm.deleteSplitBill(bill) },
                 onShareMood = { level, label, note -> vm.shareMoodInChat(friend.friendUid, level, label, note) },
                 onOpenCreateSplitBill = { showChatSplitBillDialog = true },
                 onOpenSplitBillsTab = {
@@ -959,11 +968,13 @@ private fun LifeLedgerRootScaffold(
                                 snackbarHostState = snackbarHostState,
                                 initialTab = socialInitialTab,
                                 splitBills = splitBills,
+                                chatSummaries = chatSummaries,
                                 dailyMoments = dailyMoments,
                                 isUploadingMoment = isUploadingMoment,
                                 momentUploadProgress = momentUploadProgress,
                                 onPostDailyMoment = { uri, caption, onDone -> vm.postDailyMoment(uri, caption, onDone) },
                                 onToggleMomentReaction = { moment, emoji -> vm.toggleMomentReaction(moment, emoji) },
+                                onReplyToDailyMoment = { moment, text -> vm.replyToDailyMoment(moment, text) },
                                 onDeleteDailyMoment = { moment -> vm.deleteDailyMoment(moment) },
                                 onAuthSucceeded = { vm.onSocialAuthSucceeded() },
                                 onSignedOut = { vm.onSocialSignedOut() },
@@ -987,6 +998,7 @@ private fun LifeLedgerRootScaffold(
                                 },
                                 onMarkSplitBillWaitingPaid = { bill -> vm.markSplitBillWaitingPaid(bill) },
                                 onConfirmSplitBillPaid = { bill, pUid, accId -> vm.confirmSplitBillPaid(bill, pUid, accId) },
+                                onDeleteSplitBill = { bill -> vm.deleteSplitBill(bill) },
                                 onShowToast = { msg -> vm.showInfoToast(msg) },
                                 onBack = { currentTab = MainTab.HOME },
                                 embeddedInTab = true,

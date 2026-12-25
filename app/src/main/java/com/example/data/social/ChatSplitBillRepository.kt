@@ -112,13 +112,20 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
                             @Suppress("UNCHECKED_CAST")
                             val participants = (data["participantUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
                             val updatedTs = data["updatedAt"] as? com.google.firebase.Timestamp
+                            val rawReadMap = data["lastReadAt"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                            val readMap = rawReadMap.entries.mapNotNull { (k, v) ->
+                                val key = k as? String ?: return@mapNotNull null
+                                val ts = (v as? com.google.firebase.Timestamp)?.toDate()?.time ?: return@mapNotNull null
+                                key to ts
+                            }.toMap()
                             RemoteChatSummary(
                                 chatId = doc.id,
                                 participantUids = participants,
                                 lastMessageText = data["lastMessageText"] as? String ?: "",
                                 lastMessageType = data["lastMessageType"] as? String ?: SocialConstants.MSG_TEXT,
                                 lastSenderUid = data["lastSenderUid"] as? String ?: "",
-                                updatedAtMillis = updatedTs?.toDate()?.time ?: 0L
+                                updatedAtMillis = updatedTs?.toDate()?.time ?: 0L,
+                                lastReadAtByUser = readMap
                             )
                         } catch (_: Exception) {
                             null
@@ -172,7 +179,11 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         splitBillTotal: Long? = null,
         mediaUrl: String? = null,
         mediaPath: String? = null,
-        mediaDurationMs: Long? = null
+        mediaDurationMs: Long? = null,
+        replyToMessageId: String? = null,
+        replyToSenderName: String? = null,
+        replyToText: String? = null,
+        replyToType: String? = null
     ): Result<String> {
         var path = "chats"
         return try {
@@ -219,6 +230,10 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
             mediaUrl?.trim()?.take(900_000)?.takeIf { it.isNotEmpty() }?.let { msgPayload["mediaUrl"] = it }
             mediaPath?.trim()?.take(300)?.takeIf { it.isNotEmpty() }?.let { msgPayload["mediaPath"] = it }
             mediaDurationMs?.let { msgPayload["mediaDurationMs"] = it.coerceIn(0L, 60_000L) }
+            replyToMessageId?.trim()?.take(128)?.takeIf { it.isNotEmpty() }?.let { msgPayload["replyToMessageId"] = it }
+            replyToSenderName?.trim()?.take(60)?.takeIf { it.isNotEmpty() }?.let { msgPayload["replyToSenderName"] = it }
+            replyToText?.trim()?.take(200)?.takeIf { it.isNotEmpty() }?.let { msgPayload["replyToText"] = it }
+            replyToType?.trim()?.take(24)?.takeIf { it.isNotEmpty() }?.let { msgPayload["replyToType"] = it }
 
             msgRef.set(msgPayload).await()
             Result.success(msgRef.id)
@@ -732,6 +747,31 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun deleteSplitBill(billId: String): Result<Unit> {
+        val cleanId = billId.trim()
+        val path = "splitBills/$cleanId"
+        return try {
+            val uid = requireUserId()
+            require(cleanId.isNotEmpty()) { "ID Split Bill tidak valid." }
+            val docRef = db.collection("splitBills").document(cleanId)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                return Result.success(Unit)
+            }
+            val creatorUid = snap.getString("creatorUid").orEmpty()
+            require(creatorUid == uid) {
+                "Hanya pembuat Split Bill yang dapat menghapus tagihan ini."
+            }
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     private fun parseChatMessage(doc: DocumentSnapshot): RemoteChatMessage? {
         return try {
             val data = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return null
@@ -763,6 +803,10 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
                 editedAt = data["editedAt"] as? com.google.firebase.Timestamp,
                 isDeleted = data["isDeleted"] as? Boolean ?: false,
                 deletedAt = data["deletedAt"] as? com.google.firebase.Timestamp,
+                replyToMessageId = data["replyToMessageId"] as? String,
+                replyToSenderName = data["replyToSenderName"] as? String,
+                replyToText = data["replyToText"] as? String,
+                replyToType = data["replyToType"] as? String,
                 createdAt = data["createdAt"] as? com.google.firebase.Timestamp
             )
         } catch (_: Exception) {

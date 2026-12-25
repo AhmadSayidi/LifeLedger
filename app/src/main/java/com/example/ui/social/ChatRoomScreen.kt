@@ -48,10 +48,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -121,6 +123,7 @@ import com.example.data.social.ChatStickerPack
 import com.example.data.social.MediaUploadItem
 import com.example.data.social.RemoteChatMessage
 import com.example.data.social.RemoteFriendEntry
+import com.example.data.social.RemoteSplitBill
 import com.example.data.social.SocialConstants
 import com.example.data.social.SocialMediaHelper
 import com.example.data.social.VoiceNotePlayer
@@ -141,17 +144,19 @@ fun ChatRoomScreen(
     currentUid: String,
     friend: RemoteFriendEntry,
     messages: List<RemoteChatMessage>,
+    splitBills: List<RemoteSplitBill> = emptyList(),
     pendingUploads: List<MediaUploadItem> = emptyList(),
     friendLastReadAtMillis: Long? = null,
     errorMessage: String?,
     snackbarHostState: SnackbarHostState,
-    onSendText: (String) -> Unit,
+    onSendText: (String, RemoteChatMessage?) -> Unit,
     onSendSticker: (String) -> Unit = {},
     onSendImage: (Uri, String) -> Unit = { _, _ -> },
     onSendVoiceNote: (File, Long) -> Unit = { _, _ -> },
     onToggleReaction: (RemoteChatMessage, String) -> Unit = { _, _ -> },
     onEditMessage: (RemoteChatMessage, String) -> Unit = { _, _ -> },
     onDeleteMessage: (RemoteChatMessage) -> Unit = {},
+    onDeleteSplitBill: (RemoteSplitBill) -> Unit = {},
     onShareMood: (Int, String, String) -> Unit,
     onOpenCreateSplitBill: () -> Unit,
     onOpenSplitBillsTab: () -> Unit,
@@ -181,6 +186,10 @@ fun ChatRoomScreen(
     var editingMessage by remember { mutableStateOf<RemoteChatMessage?>(null) }
     var editDraft by remember { mutableStateOf("") }
     var deletingMessage by remember { mutableStateOf<RemoteChatMessage?>(null) }
+    var replyingToMessage by remember { mutableStateOf<RemoteChatMessage?>(null) }
+    var deletingSplitBill by remember { mutableStateOf<RemoteSplitBill?>(null) }
+
+    val splitBillMap = remember(splitBills) { splitBills.associateBy { it.billId } }
 
     var isRecording by remember { mutableStateOf(false) }
     var recordElapsedMs by remember { mutableLongStateOf(0L) }
@@ -194,13 +203,15 @@ fun ChatRoomScreen(
     }
 
     BackHandler {
-        if (isRecording) {
-            recorder.stopAndDiscard()
-            isRecording = false
-            recordElapsedMs = 0L
-            recordAmplitudes.clear()
-        } else {
-            onBack()
+        when {
+            isRecording -> {
+                recorder.stopAndDiscard()
+                isRecording = false
+                recordElapsedMs = 0L
+                recordAmplitudes.clear()
+            }
+            replyingToMessage != null -> replyingToMessage = null
+            else -> onBack()
         }
     }
 
@@ -326,8 +337,9 @@ fun ChatRoomScreen(
     fun submitText() {
         val msg = textDraft.trim()
         if (msg.isNotEmpty()) {
-            onSendText(msg)
+            onSendText(msg, replyingToMessage)
             textDraft = ""
+            replyingToMessage = null
         }
     }
 
@@ -342,66 +354,77 @@ fun ChatRoomScreen(
                 color = MaterialTheme.colorScheme.surfaceContainerLowest
             ) {
                 // Clean header strictly without call/video call shortcuts
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 6.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("chat_back_button")
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Kembali",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = (friend.displayName.firstOrNull() ?: 'T').uppercase(),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("chat_back_button")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "Kembali",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = (friend.displayName.firstOrNull() ?: 'T').uppercase(),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = friend.displayName.ifBlank { friend.friendCode },
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "LV ${friend.level} • Streak ${friend.currentStreak}h",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = { showMoodDialog = true },
+                            modifier = Modifier.testTag("chat_share_mood_btn")
+                        ) {
+                            Icon(
+                                Icons.Outlined.Mood,
+                                contentDescription = "Bagikan Mood hari ini",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenCreateSplitBill,
+                            modifier = Modifier.testTag("chat_header_split_bill_btn")
+                        ) {
+                            Icon(
+                                Icons.Outlined.ReceiptLong,
+                                contentDescription = "Buat Split Bill bersama teman",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = friend.displayName.ifBlank { friend.friendCode },
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "LV ${friend.level} • Streak ${friend.currentStreak}h • ${friend.friendCode}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(
-                        onClick = onOpenCreateSplitBill,
-                        modifier = Modifier.testTag("chat_header_split_bill_btn")
-                    ) {
-                        Icon(
-                            Icons.Outlined.ReceiptLong,
-                            contentDescription = "Buat Split Bill bersama teman",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
                 }
-            }
-        },
+            },
         bottomBar = {
             Surface(
                 tonalElevation = 0.dp,
@@ -413,61 +436,60 @@ fun ChatRoomScreen(
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .imePadding()
-                        .padding(top = 6.dp, bottom = 10.dp)
+                        .padding(top = 4.dp, bottom = 8.dp)
                 ) {
-                    if (!isRecording) {
-                        // Quick soft-purple action pills
-                        Row(
+                    val activeReply = replyingToMessage
+                    if (!isRecording && activeReply != null) {
+                        val replySender = if (activeReply.senderUid == currentUid) "Kamu"
+                        else activeReply.senderName.ifBlank { friend.displayName }
+                        val replySnippet = formatMessagePreviewText(activeReply)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .testTag("chat_reply_preview_strip")
                         ) {
-                            Surface(
-                                onClick = { showMoodDialog = true },
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                                modifier = Modifier.testTag("chat_share_mood_btn")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.Mood,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(16.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(MaterialTheme.colorScheme.primary)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = replySender,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        "Bagikan Mood",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        text = replySnippet,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                            }
-                            Surface(
-                                onClick = onOpenCreateSplitBill,
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
-                                modifier = Modifier.testTag("chat_quick_split_btn")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                IconButton(
+                                    onClick = { replyingToMessage = null },
+                                    modifier = Modifier.testTag("chat_reply_cancel_btn")
                                 ) {
                                     Icon(
-                                        Icons.Outlined.ReceiptLong,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        "Split Bill",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "Batalkan balasan",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -505,129 +527,129 @@ fun ChatRoomScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.Bottom,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(28.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     border = BorderStroke(
                                         width = 1.dp,
-                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                                     ),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 2.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 2.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        IconButton(
+                                            onClick = { showStickerSheet = true },
+                                            modifier = Modifier.testTag("chat_sticker_button")
                                         ) {
-                                            Box {
-                                                IconButton(
-                                                    onClick = { showAttachMenu = true },
-                                                    modifier = Modifier.testTag("chat_attach_button")
-                                                ) {
-                                                    Icon(
-                                                        Icons.Outlined.AttachFile,
-                                                        contentDescription = "Lampiran foto atau voice note",
-                                                        tint = MaterialTheme.colorScheme.primary
-                                                    )
-                                                }
-                                                DropdownMenu(
-                                                    expanded = showAttachMenu,
-                                                    onDismissRequest = { showAttachMenu = false }
-                                                ) {
-                                                    DropdownMenuItem(
-                                                        text = { Text("Kamera") },
-                                                        leadingIcon = { Icon(Icons.Outlined.CameraAlt, contentDescription = null) },
-                                                        onClick = {
-                                                            showAttachMenu = false
-                                                            startCameraCapture()
-                                                        }
-                                                    )
-                                                    DropdownMenuItem(
-                                                        text = { Text("Galeri (Foto)") },
-                                                        leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
-                                                        onClick = {
-                                                            showAttachMenu = false
-                                                            galleryPicker.launch(
-                                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                            )
-                                                        }
-                                                    )
-                                                    DropdownMenuItem(
-                                                        text = { Text("Voice Note") },
-                                                        leadingIcon = { Icon(Icons.Outlined.Mic, contentDescription = null) },
-                                                        onClick = {
-                                                            showAttachMenu = false
-                                                            startVoiceNote()
-                                                        }
-                                                    )
-                                                    DropdownMenuItem(
-                                                        text = { Text("Stiker") },
-                                                        leadingIcon = { Icon(Icons.Outlined.SentimentSatisfied, contentDescription = null) },
-                                                        onClick = {
-                                                            showAttachMenu = false
-                                                            showStickerSheet = true
-                                                        }
-                                                    )
-                                                    DropdownMenuItem(
-                                                        text = { Text("Split Bill") },
-                                                        leadingIcon = { Icon(Icons.Outlined.ReceiptLong, contentDescription = null) },
-                                                        onClick = {
-                                                            showAttachMenu = false
-                                                            onOpenCreateSplitBill()
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .padding(vertical = 10.dp),
-                                                contentAlignment = Alignment.CenterStart
-                                            ) {
-                                                if (textDraft.isEmpty()) {
-                                                    Text(
-                                                        text = "Tulis pesan...",
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                                                    )
-                                                }
-                                                BasicTextField(
-                                                    value = textDraft,
-                                                    onValueChange = { textDraft = it.take(500) },
-                                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                                        color = MaterialTheme.colorScheme.onSurface
-                                                    ),
-                                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                                    maxLines = 4,
-                                                    keyboardOptions = KeyboardOptions(
-                                                        capitalization = KeyboardCapitalization.Sentences,
-                                                        imeAction = ImeAction.Send
-                                                    ),
-                                                    keyboardActions = KeyboardActions(
-                                                        onSend = { submitText() }
-                                                    ),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .testTag("chat_message_input")
+                                            Icon(
+                                                imageVector = Icons.Outlined.SentimentSatisfied,
+                                                contentDescription = "Stiker",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(vertical = 10.dp),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            if (textDraft.isEmpty()) {
+                                                Text(
+                                                    text = "Tulis pesan...",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
                                                 )
                                             }
+                                            BasicTextField(
+                                                value = textDraft,
+                                                onValueChange = { textDraft = it.take(500) },
+                                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                ),
+                                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                                maxLines = 4,
+                                                keyboardOptions = KeyboardOptions(
+                                                    capitalization = KeyboardCapitalization.Sentences,
+                                                    imeAction = ImeAction.Send
+                                                ),
+                                                keyboardActions = KeyboardActions(
+                                                    onSend = { submitText() }
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("chat_message_input")
+                                            )
+                                        }
+                                        Box {
                                             IconButton(
-                                                onClick = { showStickerSheet = true },
-                                                modifier = Modifier.testTag("chat_sticker_button")
+                                                onClick = { showAttachMenu = true },
+                                                modifier = Modifier.testTag("chat_attach_button")
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Outlined.SentimentSatisfied,
-                                                    contentDescription = "Kirim stiker",
-                                                    tint = MaterialTheme.colorScheme.primary
+                                                    Icons.Outlined.AttachFile,
+                                                    contentDescription = "Lampiran foto atau voice note",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = showAttachMenu,
+                                                onDismissRequest = { showAttachMenu = false }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Kamera") },
+                                                    leadingIcon = { Icon(Icons.Outlined.CameraAlt, contentDescription = null) },
+                                                    onClick = {
+                                                        showAttachMenu = false
+                                                        startCameraCapture()
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Galeri (Foto)") },
+                                                    leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
+                                                    onClick = {
+                                                        showAttachMenu = false
+                                                        galleryPicker.launch(
+                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                        )
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Voice Note") },
+                                                    leadingIcon = { Icon(Icons.Outlined.Mic, contentDescription = null) },
+                                                    onClick = {
+                                                        showAttachMenu = false
+                                                        startVoiceNote()
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Bagikan Mood") },
+                                                    leadingIcon = { Icon(Icons.Outlined.Mood, contentDescription = null) },
+                                                    onClick = {
+                                                        showAttachMenu = false
+                                                        showMoodDialog = true
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Split Bill") },
+                                                    leadingIcon = { Icon(Icons.Outlined.ReceiptLong, contentDescription = null) },
+                                                    onClick = {
+                                                        showAttachMenu = false
+                                                        onOpenCreateSplitBill()
+                                                    }
                                                 )
                                             }
                                         }
                                     }
+                                }
 
                                 val hasText = textDraft.trim().isNotEmpty()
                                 Surface(
@@ -779,11 +801,13 @@ fun ChatRoomScreen(
                                         }
                                     }
                                 }
+                                val matchingBill = msg.splitBillId?.let { splitBillMap[it] }
                                 ChatBubbleItem(
                                     message = msg,
                                     currentUid = currentUid,
                                     isMine = msg.senderUid == currentUid,
                                     isReadByFriend = isRead,
+                                    matchingSplitBill = matchingBill,
                                     playbackState = playbackState,
                                     onLongPress = {
                                         if (!msg.isDeleted) {
@@ -802,7 +826,8 @@ fun ChatRoomScreen(
                                             fallbackDurationMs = msg.mediaDurationMs ?: 0L
                                         )
                                     },
-                                    onOpenSplitBills = onOpenSplitBillsTab
+                                    onOpenSplitBills = onOpenSplitBillsTab,
+                                    onRequestDeleteSplitBill = { bill -> deletingSplitBill = bill }
                                 )
                             }
                         }
@@ -990,6 +1015,16 @@ fun ChatRoomScreen(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
+                MessageActionRow(
+                    icon = Icons.AutoMirrored.Outlined.Reply,
+                    label = "Balas",
+                    tint = MaterialTheme.colorScheme.primary,
+                    testTag = "chat_action_reply_btn",
+                    onClick = {
+                        replyingToMessage = targetMsg
+                        actionSheetMessage = null
+                    }
+                )
                 if (canCopy) {
                     MessageActionRow(
                         icon = Icons.Outlined.ContentCopy,
@@ -1108,6 +1143,95 @@ fun ChatRoomScreen(
             }
         )
     }
+
+    deletingSplitBill?.let { bill ->
+        AlertDialog(
+            onDismissRequest = { deletingSplitBill = null },
+            title = { Text("Hapus Split Bill?") },
+            text = { Text("Split Bill \"${bill.title}\" akan dihapus permanen untuk semua peserta.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteSplitBill(bill)
+                        deletingSplitBill = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("chat_delete_split_bill_confirm_btn")
+                ) { Text("Hapus") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingSplitBill = null }) { Text("Batal") }
+            }
+        )
+    }
+}
+
+private fun formatMessagePreviewText(msg: RemoteChatMessage): String = when (msg.messageType) {
+    SocialConstants.MSG_STICKER -> {
+        val s = ChatStickerPack.findById(msg.text)
+        if (s != null) "${s.emoji} ${s.label}" else "Stiker"
+    }
+    SocialConstants.MSG_IMAGE -> msg.text.ifBlank { "Foto" }
+    SocialConstants.MSG_VOICE -> "Voice Note (${SocialMediaHelper.formatDurationMmSs(msg.mediaDurationMs ?: 0L)})"
+    SocialConstants.MSG_MOOD -> "Mood: ${msg.moodLabel ?: "Hari Ini"}"
+    SocialConstants.MSG_SPLIT_BILL -> "Split Bill: ${msg.splitBillTitle ?: msg.text}"
+    else -> msg.text
+}
+
+@Composable
+private fun QuotedReplyBlock(
+    senderName: String,
+    text: String,
+    replyType: String?,
+    isMine: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val accentColor = if (isMine) MaterialTheme.colorScheme.onPrimary
+    else MaterialTheme.colorScheme.primary
+    val bgColor = if (isMine) Color.White.copy(alpha = 0.16f)
+    else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+    val titleText = if (replyType == SocialConstants.REPLY_TYPE_STATUS) {
+        "Membalas Status • ${senderName.ifBlank { "Teman" }}"
+    } else {
+        senderName.ifBlank { "Pesan" }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = bgColor,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(accentColor)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = titleText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = accentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f)
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1155,12 +1279,14 @@ private fun ChatBubbleItem(
     currentUid: String,
     isMine: Boolean,
     isReadByFriend: Boolean,
+    matchingSplitBill: RemoteSplitBill?,
     playbackState: AudioPlaybackState,
     onLongPress: () -> Unit,
     onToggleReaction: (String) -> Unit,
     onOpenFullscreenImage: (String, String) -> Unit,
     onTogglePlayVoice: () -> Unit,
-    onOpenSplitBills: () -> Unit
+    onOpenSplitBills: () -> Unit,
+    onRequestDeleteSplitBill: (RemoteSplitBill) -> Unit
 ) {
     val alignment = if (isMine) Alignment.End else Alignment.Start
     val syncedTime = message.createdAt?.toDate()?.time
@@ -1229,41 +1355,39 @@ private fun ChatBubbleItem(
                     val sticker = ChatStickerPack.findById(message.text)
                     Column(
                         horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(24.dp),
-                            color = (sticker?.let { Color(it.accentHex) } ?: MaterialTheme.colorScheme.primaryContainer).copy(alpha = 0.85f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
-                            shadowElevation = 0.dp
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = sticker?.emoji ?: "✨",
-                                    fontSize = 52.sp
-                                )
-                                Text(
-                                    text = sticker?.label ?: message.text.ifBlank { "Stiker" },
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = Color(0xFF2B2238)
-                                )
-                            }
+                            Text(
+                                text = sticker?.emoji ?: "✨",
+                                fontSize = 72.sp
+                            )
+                            Text(
+                                text = sticker?.label ?: message.text.ifBlank { "Stiker" },
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        MessageStatusFooter(
-                            timeText = timeText,
-                            isEdited = false,
-                            isMine = isMine,
-                            isSynced = syncedTime != null,
-                            isRead = isReadByFriend,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            readTint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 6.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)
+                        ) {
+                            MessageStatusFooter(
+                                timeText = timeText,
+                                isEdited = false,
+                                isMine = isMine,
+                                isSynced = syncedTime != null,
+                                isRead = isReadByFriend,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                readTint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
                 SocialConstants.MSG_IMAGE -> {
@@ -1436,6 +1560,23 @@ private fun ChatBubbleItem(
                             ) {
                                 Text("Lihat & Tandai Split Bill")
                             }
+                            if (matchingSplitBill != null && matchingSplitBill.creatorUid == currentUid) {
+                                TextButton(
+                                    onClick = { onRequestDeleteSplitBill(matchingSplitBill) },
+                                    modifier = Modifier
+                                        .align(Alignment.End)
+                                        .testTag("chat_split_bill_delete_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Hapus", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
                             MessageStatusFooter(
                                 timeText = timeText,
                                 isEdited = message.isEdited,
@@ -1458,9 +1599,17 @@ private fun ChatBubbleItem(
                         modifier = Modifier.widthIn(max = 285.dp)
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            if (!message.replyToText.isNullOrBlank()) {
+                                QuotedReplyBlock(
+                                    senderName = message.replyToSenderName.orEmpty(),
+                                    text = message.replyToText,
+                                    replyType = message.replyToType,
+                                    isMine = isMine
+                                )
+                            }
                             Text(
                                 text = message.text,
                                 style = MaterialTheme.typography.bodyMedium,

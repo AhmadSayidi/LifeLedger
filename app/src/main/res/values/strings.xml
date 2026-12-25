@@ -10,4 +10,5 @@
     <string name="widget_minimal_label">LifeLedger: Minimalis 1 Baris</string>
     <string name="widget_minimal_desc">Mode hemat baterai tipis berisi saldo ringkas dan tombol + cepat (aktifkan di Pengaturan).</string>
     <string name="notif_listener_label">LifeLedger Auto-Catat Transaksi</string>
+    <string name="github_repo_slug"></string>
 </resources>

@@ -15,6 +15,7 @@ object SocialConstants {
     const val MSG_IMAGE = "IMAGE"
     const val MSG_VOICE = "VOICE"
     const val MSG_STICKER = "STICKER"
+    const val REPLY_TYPE_STATUS = "STATUS"
 
     const val STORY_TTL_MS: Long = 24L * 60L * 60L * 1000L
 
@@ -73,6 +74,10 @@ data class RemoteChatMessage(
     val editedAt: Timestamp? = null,
     val isDeleted: Boolean = false,
     val deletedAt: Timestamp? = null,
+    val replyToMessageId: String? = null,
+    val replyToSenderName: String? = null,
+    val replyToText: String? = null,
+    val replyToType: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
@@ -140,7 +145,8 @@ data class RemoteChatSummary(
     val lastMessageText: String = "",
     val lastMessageType: String = SocialConstants.MSG_TEXT,
     val lastSenderUid: String = "",
-    val updatedAtMillis: Long = 0L
+    val updatedAtMillis: Long = 0L,
+    val lastReadAtByUser: Map<String, Long> = emptyMap()
 )
 
 @Keep

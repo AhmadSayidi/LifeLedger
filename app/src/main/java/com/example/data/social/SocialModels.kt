@@ -94,6 +94,7 @@ data class SocialUiState(
     val friends: List<RemoteFriendEntry> = emptyList(),
     val incomingRequests: List<RemoteFriendRequest> = emptyList(),
     val sentRequests: List<RemoteFriendRequest> = emptyList(),
+    val acceptedRequests: List<RemoteFriendRequest> = emptyList(),
     val acceptedRequestUids: Set<String> = emptySet(),
     val statusNotice: String? = null,
     val errorMessage: String? = null

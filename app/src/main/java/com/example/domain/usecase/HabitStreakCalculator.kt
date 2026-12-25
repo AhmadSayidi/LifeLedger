@@ -2,6 +2,7 @@ package com.example.domain.usecase
 
 import com.example.core.util.shiftIsoDate
 import com.example.core.util.todayIsoDate
+import com.example.data.local.entity.HabitLogEntity
 
 data class StreakResult(
     val currentStreak: Int,
@@ -9,11 +10,13 @@ data class StreakResult(
 )
 
 /**
- * Computes Duolingo-style daily streaks with Streak Freeze support.
- * - Completed days increment the streak by +1.
- * - Frozen days preserve (bridge) the streak so it never resets to 0 when a day is missed.
+ * Computes Duolingo-style daily streaks with Streak Freeze & Leave support.
+ * - Completed days increment the streak by +1 (max +1 per unique calendar day).
+ * - Frozen/Leave days (Libur, Sakit, Cuti, Freeze) preserve (bridge) the streak so it never resets.
  */
 object HabitStreakCalculator {
+    const val MAX_MONTHLY_LEAVE_DAYS = 4
+
     fun compute(
         completedDates: Set<String>,
         frozenDates: Set<String> = emptySet(),
@@ -52,5 +55,54 @@ object HabitStreakCalculator {
         }
 
         return StreakResult(currentStreak = current, bestStreak = best.coerceAtLeast(current))
+    }
+
+    /**
+     * Global Total Streak across all active habits:
+     * Counts unique consecutive qualifying days (max +1 per day, NOT per completed habit).
+     * Days where at least one active habit is completed add +1; days with active Freeze/Libur/Sakit/Cuti preserve the streak.
+     */
+    fun computeGlobalStreak(
+        logs: List<HabitLogEntity>,
+        activeHabitIds: Set<Long>,
+        referenceDate: String = todayIsoDate()
+    ): StreakResult {
+        if (activeHabitIds.isEmpty() || logs.isEmpty()) return StreakResult(0, 0)
+        val activeLogs = logs.filter { it.habitId in activeHabitIds }
+        val completedDates = activeLogs
+            .filter { it.completed }
+            .map { it.logDate }
+            .toSet()
+        val frozenOnlyDates = activeLogs
+            .filter { it.isFrozen && !it.completed }
+            .map { it.logDate }
+            .toSet() - completedDates
+        return compute(
+            completedDates = completedDates,
+            frozenDates = frozenOnlyDates,
+            referenceDate = referenceDate
+        )
+    }
+
+    /**
+     * Counts unique calendar days in the given month (YYYY-MM) marked with Libur / Sakit / Cuti.
+     */
+    fun countMonthlyLeaveDates(
+        logs: List<HabitLogEntity>,
+        monthPrefix: String
+    ): Int {
+        if (monthPrefix.length < 7) return 0
+        val prefix = monthPrefix.take(7)
+        return logs
+            .asSequence()
+            .filter {
+                it.logDate.startsWith(prefix) &&
+                    it.isFrozen &&
+                    !it.completed &&
+                    it.freezeReason.isNotBlank()
+            }
+            .map { it.logDate }
+            .distinct()
+            .count()
     }
 }

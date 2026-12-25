@@ -50,6 +50,7 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -668,6 +669,14 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
+                    SettingsDivider()
+                    SettingsActionRow(
+                        icon = Icons.Outlined.SystemUpdate,
+                        title = "Cek Update Terbaru",
+                        subtitle = "Versi terpasang: v${BuildConfig.VERSION_NAME} (GitHub Releases)",
+                        onClick = { vm.checkForAppUpdate(manual = true) },
+                        testTag = "settings_check_update_btn"
+                    )
                     SettingsDivider()
                     OutlinedButton(
                         onClick = { freshStartStep = 1 },
