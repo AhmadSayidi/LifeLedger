@@ -148,6 +148,7 @@ fun ChatRoomScreen(
     pendingUploads: List<MediaUploadItem> = emptyList(),
     friendLastReadAtMillis: Long? = null,
     errorMessage: String?,
+    onDismissError: () -> Unit = {},
     snackbarHostState: SnackbarHostState,
     onSendText: (String, RemoteChatMessage?) -> Unit,
     onSendSticker: (String) -> Unit = {},
@@ -334,9 +335,24 @@ fun ChatRoomScreen(
         }
     }
 
+    fun ensureSignedInForAction(): Boolean {
+        val signedIn = try {
+            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser != null
+        } catch (_: Exception) {
+            false
+        }
+        if (!signedIn) {
+            if (errorMessage == null) {
+                onShowToast("Sesi login belum aktif. Silakan masuk dengan Google terlebih dahulu.")
+            }
+            return false
+        }
+        return true
+    }
+
     fun submitText() {
         val msg = textDraft.trim()
-        if (msg.isNotEmpty()) {
+        if (msg.isNotEmpty() && ensureSignedInForAction()) {
             onSendText(msg, replyingToMessage)
             textDraft = ""
             replyingToMessage = null
@@ -693,10 +709,12 @@ fun ChatRoomScreen(
                 if (errorMessage != null) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("chat_error_banner")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(start = 14.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -709,8 +727,20 @@ fun ChatRoomScreen(
                             Text(
                                 text = errorMessage,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
                             )
+                            IconButton(
+                                onClick = onDismissError,
+                                modifier = Modifier.testTag("chat_error_dismiss_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Tutup pesan error",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }

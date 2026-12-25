@@ -604,6 +604,7 @@ private fun LifeLedgerRootScaffold(
                 splitBills = splitBills,
                 pendingUploads = pendingChatUploads,
                 errorMessage = chatError,
+                onDismissError = { vm.clearChatError() },
                 friendLastReadAtMillis = friendLastReadAtMillis,
                 snackbarHostState = snackbarHostState,
                 onSendText = { msg, replyTo -> vm.sendChatText(friend.friendUid, msg, replyTo) },

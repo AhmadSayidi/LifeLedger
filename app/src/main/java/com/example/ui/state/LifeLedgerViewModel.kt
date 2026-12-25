@@ -104,6 +104,7 @@ import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
@@ -2146,6 +2147,17 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private fun openChatWithFriendInternal(currentUid: String, friend: RemoteFriendEntry): Boolean {
+        val currentUser = try {
+            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+        } catch (_: Exception) {
+            null
+        }
+        if (currentUser == null || currentUser.uid != currentUid) {
+            viewModelScope.launch {
+                _toastMessage.emit("Sesi login belum aktif. Silakan masuk dengan Google terlebih dahulu.")
+            }
+            return false
+        }
         _activeChatFriend.value = friend
         _activeChatMessages.value = emptyList()
         _friendLastReadAtMillis.value = null
@@ -2160,12 +2172,31 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         }
         chatMessagesObserveJob = viewModelScope.launch {
             chatSplitRepo.observeMessages(chatId, currentUid)
+                .retryWhen { error, attempt ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) return@retryWhen false
+                    if (fsError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && attempt < 1L) {
+                        val user = try {
+                            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (user != null) {
+                            runCatching { user.getIdToken(true).await() }
+                            delay(400L)
+                            return@retryWhen true
+                        }
+                    }
+                    false
+                }
                 .catch { error ->
                     val fsError = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (fsError == null && error is CancellationException) throw error
-                    _chatError.value = "Mode offline atau koneksi bermasalah: ${friendlyFirestoreMessage(fsError ?: error)}"
+                    _chatError.value = friendlyFirestoreMessage(fsError ?: error)
                 }
                 .collect { msgs ->
                     _chatError.value = null
@@ -2176,6 +2207,10 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                 }
         }
         return true
+    }
+
+    fun clearChatError() {
+        _chatError.value = null
     }
 
     fun closeChat() {
@@ -2223,8 +2258,12 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             replyToType = replyTo?.messageType
         ).onFailure { err ->
             val msg = friendlyFirestoreMessage(err)
-            _chatError.value = msg
-            _toastMessage.emit(msg)
+            // Show once via Snackbar only (avoid duplicate top banner + Snackbar)
+            if (_chatError.value == null) {
+                _toastMessage.emit(msg)
+            } else {
+                _chatError.value = msg
+            }
         }
     }
 
@@ -2267,8 +2306,11 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             _toastMessage.emit("Kartu mood terkirim ke chat.")
         }.onFailure { err ->
             val msg = friendlyFirestoreMessage(err)
-            _chatError.value = msg
-            _toastMessage.emit(msg)
+            if (_chatError.value == null) {
+                _toastMessage.emit(msg)
+            } else {
+                _chatError.value = msg
+            }
         }
     }
 
@@ -2373,8 +2415,11 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             text = stickerId
         ).onFailure { err ->
             val msg = friendlyFirestoreMessage(err)
-            _chatError.value = msg
-            _toastMessage.emit(msg)
+            if (_chatError.value == null) {
+                _toastMessage.emit(msg)
+            } else {
+                _chatError.value = msg
+            }
         }
     }
 

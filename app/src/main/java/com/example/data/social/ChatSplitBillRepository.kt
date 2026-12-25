@@ -3,6 +3,7 @@ package com.example.data.social
 import android.content.Context
 import com.example.R
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -28,23 +29,48 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         )
     )
 
-    private val auth = Firebase.auth
+    private val auth: FirebaseAuth
+        get() = FirebaseAuth.getInstance()
 
     private fun requireUserId(): String =
         auth.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("Silakan masuk dengan Google terlebih dahulu.")
+
+    private suspend fun ensureAuthenticatedUid(forceRefresh: Boolean = false): String {
+        val user = auth.currentUser
+            ?: throw IllegalStateException("Sesi login belum aktif. Silakan masuk dengan Google terlebih dahulu.")
+        if (forceRefresh) {
+            user.getIdToken(true).await()
+        } else {
+            runCatching { user.getIdToken(false).await() }
+                .onFailure { user.getIdToken(true).await() }
+        }
+        return user.uid.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Sesi login tidak valid. Silakan login ulang.")
+    }
+
+    private fun isPermissionDenied(error: Throwable): Boolean =
+        generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .any { it.code == FirebaseFirestoreException.Code.PERMISSION_DENIED }
 
     fun observeMessages(chatId: String, uid: String): Flow<List<RemoteChatMessage>> = flow {
         if (chatId.isBlank() || uid.isBlank()) {
             emit(emptyList())
             return@flow
         }
+        val activeUid = runCatching { ensureAuthenticatedUid(forceRefresh = false) }.getOrElse { err ->
+            throw err
+        }
+        if (activeUid != uid) {
+            throw IllegalStateException("Sesi login berubah. Silakan buka ulang chat.")
+        }
         val path = "chats/$chatId/messages"
         emitAll(
             db.collection("chats")
                 .document(chatId)
                 .collection("messages")
-                .whereArrayContains("participantUids", uid)
+                .whereArrayContains("participantUids", activeUid)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.documents.mapNotNull { doc ->
@@ -87,7 +113,7 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun markChatRead(chatId: String) {
-        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return
+        val uid = runCatching { ensureAuthenticatedUid(forceRefresh = false) }.getOrNull() ?: return
         if (chatId.isBlank()) return
         runCatching {
             db.collection("chats").document(chatId)
@@ -187,7 +213,7 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
     ): Result<String> {
         var path = "chats"
         return try {
-            val uid = requireUserId()
+            val uid = ensureAuthenticatedUid(forceRefresh = false)
             require(friendUid.isNotBlank() && friendUid != uid) { "Teman tujuan tidak valid." }
             val safeText = text.trim().take(500)
             val previewText = when (messageType) {
@@ -208,11 +234,7 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
             val participants = listOf(uid, friendUid).sorted()
             val chatId = SocialConstants.buildChatId(uid, friendUid)
             val chatRef = db.collection("chats").document(chatId)
-            path = chatRef.path
-            upsertChatRoomHeader(chatRef, participants, previewText, messageType, uid)
-
             val msgRef = chatRef.collection("messages").document()
-            path = msgRef.path
             val msgPayload = hashMapOf<String, Any>(
                 "senderUid" to uid,
                 "senderName" to SocialUtils.sanitizeDisplayName(senderName),
@@ -235,7 +257,25 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
             replyToText?.trim()?.take(200)?.takeIf { it.isNotEmpty() }?.let { msgPayload["replyToText"] = it }
             replyToType?.trim()?.take(24)?.takeIf { it.isNotEmpty() }?.let { msgPayload["replyToType"] = it }
 
-            msgRef.set(msgPayload).await()
+            suspend fun writeChatAndMessage() {
+                path = chatRef.path
+                upsertChatRoomHeader(chatRef, participants, previewText, messageType, uid)
+                path = msgRef.path
+                msgRef.set(msgPayload).await()
+            }
+
+            try {
+                writeChatAndMessage()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (isPermissionDenied(e)) {
+                    // Refresh ID token once and retry
+                    ensureAuthenticatedUid(forceRefresh = true)
+                    writeChatAndMessage()
+                } else {
+                    throw e
+                }
+            }
             Result.success(msgRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -344,28 +384,38 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         currentReactions: Map<String, String>,
         emoji: String
     ): Result<Unit> {
-        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
-            ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
-        val chatId = SocialConstants.buildChatId(uid, friendUid)
-        val path = "chats/$chatId/messages/$messageId"
         return try {
+            val uid = ensureAuthenticatedUid(forceRefresh = false)
+            val chatId = SocialConstants.buildChatId(uid, friendUid)
+            val path = "chats/$chatId/messages/$messageId"
             val next = currentReactions.toMutableMap()
             if (next[uid] == emoji) {
                 next.remove(uid)
             } else {
                 next[uid] = emoji
             }
-            db.collection("chats")
+            val msgRef = db.collection("chats")
                 .document(chatId)
                 .collection("messages")
                 .document(messageId)
-                .update("reactions", next)
-                .await()
+            try {
+                msgRef.update("reactions", next).await()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (isPermissionDenied(e)) {
+                    ensureAuthenticatedUid(forceRefresh = true)
+                    msgRef.update("reactions", next).await()
+                } else {
+                    throw e
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
+            val uid = auth.currentUser?.uid.orEmpty()
+            val chatId = SocialConstants.buildChatId(uid, friendUid)
+            handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId/messages/$messageId")
             Result.failure(e)
         }
     }
@@ -376,26 +426,30 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         newText: String,
         isLatestMessage: Boolean = false
     ): Result<Unit> {
-        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
-            ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
-        val cleanText = newText.trim().take(500)
-        if (cleanText.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Pesan tidak boleh kosong."))
-        }
-        val chatId = SocialConstants.buildChatId(uid, friendUid)
-        val path = "chats/$chatId/messages/$messageId"
         return try {
+            val uid = ensureAuthenticatedUid(forceRefresh = false)
+            val cleanText = newText.trim().take(500)
+            if (cleanText.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Pesan tidak boleh kosong."))
+            }
+            val chatId = SocialConstants.buildChatId(uid, friendUid)
             val chatRef = db.collection("chats").document(chatId)
-            chatRef.collection("messages")
-                .document(messageId)
-                .update(
-                    mapOf(
-                        "text" to cleanText,
-                        "isEdited" to true,
-                        "editedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                .await()
+            val payload = mapOf(
+                "text" to cleanText,
+                "isEdited" to true,
+                "editedAt" to FieldValue.serverTimestamp()
+            )
+            try {
+                chatRef.collection("messages").document(messageId).update(payload).await()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (isPermissionDenied(e)) {
+                    ensureAuthenticatedUid(forceRefresh = true)
+                    chatRef.collection("messages").document(messageId).update(payload).await()
+                } else {
+                    throw e
+                }
+            }
             if (isLatestMessage) {
                 runCatching {
                     chatRef.update(
@@ -412,7 +466,9 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
+            val uid = auth.currentUser?.uid.orEmpty()
+            val chatId = SocialConstants.buildChatId(uid, friendUid)
+            handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId/messages/$messageId")
             Result.failure(e)
         }
     }
@@ -422,26 +478,30 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         messageId: String,
         isLatestMessage: Boolean = false
     ): Result<Unit> {
-        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
-            ?: return Result.failure(IllegalStateException("Silakan masuk terlebih dahulu."))
-        val chatId = SocialConstants.buildChatId(uid, friendUid)
-        val path = "chats/$chatId/messages/$messageId"
         return try {
+            val uid = ensureAuthenticatedUid(forceRefresh = false)
+            val chatId = SocialConstants.buildChatId(uid, friendUid)
             val chatRef = db.collection("chats").document(chatId)
-            chatRef.collection("messages")
-                .document(messageId)
-                .update(
-                    mapOf(
-                        "text" to "",
-                        "isDeleted" to true,
-                        "deletedAt" to FieldValue.serverTimestamp(),
-                        "mediaUrl" to "",
-                        "mediaPath" to "",
-                        "mediaDurationMs" to 0L,
-                        "reactions" to emptyMap<String, String>()
-                    )
-                )
-                .await()
+            val payload = mapOf(
+                "text" to "",
+                "isDeleted" to true,
+                "deletedAt" to FieldValue.serverTimestamp(),
+                "mediaUrl" to "",
+                "mediaPath" to "",
+                "mediaDurationMs" to 0L,
+                "reactions" to emptyMap<String, String>()
+            )
+            try {
+                chatRef.collection("messages").document(messageId).update(payload).await()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (isPermissionDenied(e)) {
+                    ensureAuthenticatedUid(forceRefresh = true)
+                    chatRef.collection("messages").document(messageId).update(payload).await()
+                } else {
+                    throw e
+                }
+            }
             if (isLatestMessage) {
                 runCatching {
                     chatRef.update(
@@ -458,7 +518,9 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
+            val uid = auth.currentUser?.uid.orEmpty()
+            val chatId = SocialConstants.buildChatId(uid, friendUid)
+            handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId/messages/$messageId")
             Result.failure(e)
         }
     }
