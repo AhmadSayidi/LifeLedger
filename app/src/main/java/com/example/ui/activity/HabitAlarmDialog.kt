@@ -94,7 +94,7 @@ fun HabitAlarmDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Outlined.Alarm, contentDescription = null) },
-        title = { Text("Alarm Kebiasaan") },
+        title = { Text("Alarm Rutinitas") },
         text = {
             Column(
                 modifier = Modifier

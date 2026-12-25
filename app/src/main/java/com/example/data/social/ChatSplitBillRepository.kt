@@ -214,7 +214,14 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         cardTitle: String? = null,
         cardSubtitle: String? = null,
         cardMetric: String? = null,
-        cardHideAmount: Boolean = false
+        cardPayload: String? = null,
+        cardHideAmount: Boolean = false,
+        transferId: String? = null,
+        transferAmount: Long? = null,
+        transferStatus: String? = null,
+        transferAccountId: Long? = null,
+        transferAccountName: String? = null,
+        transferReceiverUid: String? = null
     ): Result<String> {
         var path = "chats"
         return try {
@@ -224,14 +231,22 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
             val previewText = when (messageType) {
                 SocialConstants.MSG_MOOD -> "Mood: ${moodLabel ?: "Harian"}"
                 SocialConstants.MSG_SPLIT_BILL -> "Split Bill: ${splitBillTitle ?: safeText}"
+                SocialConstants.MSG_TRANSFER -> {
+                    val amt = transferAmount ?: 0L
+                    "💸 Transfer ${com.example.core.util.formatRupiah(amt)}"
+                }
                 SocialConstants.MSG_IMAGE -> if (safeText.isNotBlank()) "📷 $safeText" else "📷 Foto"
                 SocialConstants.MSG_VOICE -> "🎤 Voice Note (${SocialMediaHelper.formatDurationMmSs(mediaDurationMs ?: 0L)})"
                 SocialConstants.MSG_STICKER -> {
-                    val sticker = ChatStickerPack.findById(safeText)
-                    if (sticker != null) "${sticker.emoji} Stiker: ${sticker.label}" else "Stiker"
+                    if (CustomStickerStore.isCustomStickerText(safeText)) {
+                        "Stiker Kustom"
+                    } else {
+                        val sticker = ChatStickerPack.findById(safeText)
+                        if (sticker != null) "${sticker.emoji} Stiker: ${sticker.label}" else "Stiker"
+                    }
                 }
                 SocialConstants.MSG_APP_CARD -> {
-                    val title = cardTitle?.trim().orEmpty().ifBlank { safeText.ifBlank { "Data App" } }
+                    val title = cardTitle?.trim().orEmpty().ifBlank { safeText.ifBlank { "Kartu Momen" } }
                     val metric = cardMetric?.trim().orEmpty()
                     if (metric.isNotEmpty() && !cardHideAmount) "$title • $metric" else title
                 }
@@ -270,9 +285,16 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
             cardTitle?.trim()?.take(100)?.takeIf { it.isNotEmpty() }?.let { msgPayload["cardTitle"] = it }
             cardSubtitle?.trim()?.take(240)?.takeIf { it.isNotEmpty() }?.let { msgPayload["cardSubtitle"] = it }
             cardMetric?.trim()?.take(80)?.takeIf { it.isNotEmpty() }?.let { msgPayload["cardMetric"] = it }
+            cardPayload?.trim()?.take(16_000)?.takeIf { it.isNotEmpty() }?.let { msgPayload["cardPayload"] = it }
             if (messageType == SocialConstants.MSG_APP_CARD) {
                 msgPayload["cardHideAmount"] = cardHideAmount
             }
+            transferId?.trim()?.take(128)?.takeIf { it.isNotEmpty() }?.let { msgPayload["transferId"] = it }
+            transferAmount?.let { msgPayload["transferAmount"] = it.coerceIn(0L, 10_000_000_000L) }
+            transferStatus?.trim()?.take(24)?.takeIf { it.isNotEmpty() }?.let { msgPayload["transferStatus"] = it }
+            transferAccountId?.let { msgPayload["transferAccountId"] = it }
+            transferAccountName?.trim()?.take(60)?.takeIf { it.isNotEmpty() }?.let { msgPayload["transferAccountName"] = it }
+            transferReceiverUid?.trim()?.take(128)?.takeIf { it.isNotEmpty() }?.let { msgPayload["transferReceiverUid"] = it }
 
             suspend fun writeChatAndMessage() {
                 path = chatRef.path
@@ -597,8 +619,8 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
             onProgress(0.75f)
             val dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
             val visible = (acceptedFriendUids + uid).distinct().take(50)
-            val momentId = "${uid}_$dayKey"
-            val docRef = db.collection("daily_moments").document(momentId)
+            val docRef = db.collection("daily_moments").document()
+            val momentId = docRef.id
             docPath = docRef.path
 
             val safeName = SocialUtils.sanitizeDisplayName(authorName)
@@ -648,14 +670,15 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
             val uid = ensureAuthenticatedUid(forceRefresh = false)
             val dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
             val visible = (acceptedFriendUids + uid).distinct().take(50)
-            val momentId = "${uid}_$dayKey"
-            val docRef = db.collection("daily_moments").document(momentId)
+            val docRef = db.collection("daily_moments").document()
+            val momentId = docRef.id
             docPath = docRef.path
 
             val safeName = SocialUtils.sanitizeDisplayName(authorName)
             val cleanTitle = card.title.trim().take(100)
             val cleanSubtitle = card.subtitle.trim().take(240)
             val cleanMetric = if (card.hideAmount) "" else card.metricText.trim().take(80)
+            val cleanPayload = card.payload.trim().take(16_000)
             val cleanCaption = caption.trim().take(200)
             val payload = hashMapOf<String, Any>(
                 "authorUid" to uid,
@@ -671,6 +694,7 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
                 "cardTitle" to cleanTitle,
                 "cardSubtitle" to cleanSubtitle,
                 "cardMetric" to cleanMetric,
+                "cardPayload" to cleanPayload,
                 "cardHideAmount" to card.hideAmount,
                 "createdAt" to FieldValue.serverTimestamp()
             )
@@ -700,6 +724,7 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
                     cardTitle = cleanTitle,
                     cardSubtitle = cleanSubtitle,
                     cardMetric = cleanMetric,
+                    cardPayload = cleanPayload,
                     cardHideAmount = card.hideAmount
                 )
             )
@@ -926,6 +951,190 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    // --- Synced Friend Transfers (Pengeluaran A / Pemasukan B recorded automatically) ---
+    fun observeFriendTransfers(uid: String): Flow<List<RemoteFriendTransfer>> = flow {
+        if (uid.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("friend_transfers")
+                .whereArrayContains("participantUids", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc -> parseFriendTransfer(doc) }
+                        .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun sendFriendTransfer(
+        friendUid: String,
+        friendName: String,
+        senderName: String,
+        amount: Long,
+        note: String,
+        senderAccountId: Long?,
+        senderAccountName: String
+    ): Result<RemoteFriendTransfer> {
+        var docPath = "friend_transfers"
+        return try {
+            val uid = ensureAuthenticatedUid(forceRefresh = false)
+            require(friendUid.isNotBlank() && friendUid != uid) { "Teman tujuan tidak valid." }
+            require(amount in 1L..10_000_000_000L) { "Nominal transfer harus lebih dari Rp0." }
+
+            val participants = listOf(uid, friendUid).sorted()
+            val chatId = SocialConstants.buildChatId(uid, friendUid)
+            val safeSenderName = SocialUtils.sanitizeDisplayName(senderName)
+            val safeFriendName = SocialUtils.sanitizeDisplayName(friendName)
+            val cleanNote = note.trim().take(200)
+            val cleanAccName = senderAccountName.trim().take(60)
+
+            val transferRef = db.collection("friend_transfers").document()
+            val msgRef = db.collection("chats").document(chatId).collection("messages").document()
+            docPath = transferRef.path
+
+            val chatPreview = "💸 Transfer ${com.example.core.util.formatRupiah(amount)}"
+                .plus(if (cleanNote.isNotBlank()) " • $cleanNote" else "")
+                .take(300)
+
+            val transferPayload = hashMapOf<String, Any>(
+                "chatId" to chatId,
+                "messageId" to msgRef.id,
+                "senderUid" to uid,
+                "senderName" to safeSenderName,
+                "receiverUid" to friendUid,
+                "receiverName" to safeFriendName,
+                "participantUids" to participants,
+                "amount" to amount,
+                "note" to cleanNote,
+                "senderAccountName" to cleanAccName,
+                "status" to SocialConstants.TRANSFER_PENDING,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            senderAccountId?.let { transferPayload["senderAccountId"] = it }
+
+            val msgPayload = hashMapOf<String, Any>(
+                "senderUid" to uid,
+                "senderName" to safeSenderName,
+                "participantUids" to participants,
+                "messageType" to SocialConstants.MSG_TRANSFER,
+                "text" to cleanNote,
+                "reactions" to emptyMap<String, String>(),
+                "transferId" to transferRef.id,
+                "transferAmount" to amount,
+                "transferStatus" to SocialConstants.TRANSFER_PENDING,
+                "transferAccountName" to cleanAccName,
+                "transferReceiverUid" to friendUid,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            senderAccountId?.let { msgPayload["transferAccountId"] = it }
+
+            suspend fun writeAll() {
+                transferRef.set(transferPayload).await()
+                upsertChatRoomHeader(
+                    chatRef = db.collection("chats").document(chatId),
+                    participants = participants,
+                    previewText = chatPreview,
+                    messageType = SocialConstants.MSG_TRANSFER,
+                    uid = uid
+                )
+                msgRef.set(msgPayload).await()
+            }
+
+            try {
+                writeAll()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (isPermissionDenied(e)) {
+                    ensureAuthenticatedUid(forceRefresh = true)
+                    writeAll()
+                } else {
+                    throw e
+                }
+            }
+
+            Result.success(
+                RemoteFriendTransfer(
+                    transferId = transferRef.id,
+                    chatId = chatId,
+                    messageId = msgRef.id,
+                    senderUid = uid,
+                    senderName = safeSenderName,
+                    receiverUid = friendUid,
+                    receiverName = safeFriendName,
+                    participantUids = participants,
+                    amount = amount,
+                    note = cleanNote,
+                    senderAccountId = senderAccountId,
+                    senderAccountName = cleanAccName,
+                    status = SocialConstants.TRANSFER_PENDING
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun respondToFriendTransfer(
+        transferId: String,
+        chatId: String,
+        messageId: String,
+        accept: Boolean
+    ): Result<String> {
+        val nextStatus = if (accept) SocialConstants.TRANSFER_ACCEPTED else SocialConstants.TRANSFER_DECLINED
+        val path = "friend_transfers/$transferId"
+        return try {
+            val uid = ensureAuthenticatedUid(forceRefresh = false)
+            suspend fun updateAll() {
+                if (transferId.isNotBlank()) {
+                    db.collection("friend_transfers").document(transferId).update(
+                        mapOf(
+                            "status" to nextStatus,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                if (chatId.isNotBlank() && messageId.isNotBlank()) {
+                    db.collection("chats").document(chatId)
+                        .collection("messages").document(messageId)
+                        .update(
+                            mapOf(
+                                "transferStatus" to nextStatus,
+                                "transferRespondedByUid" to uid,
+                                "transferAcceptedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                }
+            }
+            try {
+                updateAll()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (isPermissionDenied(e)) {
+                    ensureAuthenticatedUid(forceRefresh = true)
+                    updateAll()
+                } else {
+                    throw e
+                }
+            }
+            Result.success(nextStatus)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     private fun parseChatMessage(doc: DocumentSnapshot): RemoteChatMessage? {
         return try {
             val data = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return null
@@ -965,7 +1174,14 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
                 cardTitle = data["cardTitle"] as? String,
                 cardSubtitle = data["cardSubtitle"] as? String,
                 cardMetric = data["cardMetric"] as? String,
+                cardPayload = data["cardPayload"] as? String,
                 cardHideAmount = data["cardHideAmount"] as? Boolean ?: false,
+                transferId = data["transferId"] as? String,
+                transferAmount = (data["transferAmount"] as? Number)?.toLong(),
+                transferStatus = data["transferStatus"] as? String,
+                transferAccountId = (data["transferAccountId"] as? Number)?.toLong(),
+                transferAccountName = data["transferAccountName"] as? String,
+                transferReceiverUid = data["transferReceiverUid"] as? String,
                 createdAt = data["createdAt"] as? com.google.firebase.Timestamp
             )
         } catch (_: Exception) {
@@ -999,8 +1215,35 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
                 cardTitle = data["cardTitle"] as? String,
                 cardSubtitle = data["cardSubtitle"] as? String,
                 cardMetric = data["cardMetric"] as? String,
+                cardPayload = data["cardPayload"] as? String,
                 cardHideAmount = data["cardHideAmount"] as? Boolean ?: false,
                 createdAt = data["createdAt"] as? com.google.firebase.Timestamp
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseFriendTransfer(doc: DocumentSnapshot): RemoteFriendTransfer? {
+        return try {
+            val data = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return null
+            val participants = (data["participantUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+            RemoteFriendTransfer(
+                transferId = doc.id,
+                chatId = data["chatId"] as? String ?: "",
+                messageId = data["messageId"] as? String ?: "",
+                senderUid = data["senderUid"] as? String ?: "",
+                senderName = data["senderName"] as? String ?: "",
+                receiverUid = data["receiverUid"] as? String ?: "",
+                receiverName = data["receiverName"] as? String ?: "",
+                participantUids = participants,
+                amount = (data["amount"] as? Number)?.toLong() ?: 0L,
+                note = data["note"] as? String ?: "",
+                senderAccountId = (data["senderAccountId"] as? Number)?.toLong(),
+                senderAccountName = data["senderAccountName"] as? String ?: "",
+                status = data["status"] as? String ?: SocialConstants.TRANSFER_PENDING,
+                createdAt = data["createdAt"] as? com.google.firebase.Timestamp,
+                updatedAt = data["updatedAt"] as? com.google.firebase.Timestamp
             )
         } catch (_: Exception) {
             null

@@ -47,13 +47,13 @@ fun HabitEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit Kebiasaan") },
+        title = { Text("Edit Rutinitas") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Nama Kebiasaan") },
+                    label = { Text("Nama Rutinitas") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("edit_habit_name")
                 )

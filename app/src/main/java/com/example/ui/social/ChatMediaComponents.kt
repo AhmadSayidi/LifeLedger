@@ -72,6 +72,29 @@ import com.example.data.social.ChatStickerPack
 import com.example.data.social.MediaUploadItem
 import com.example.data.social.SocialConstants
 import com.example.data.social.SocialMediaHelper
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.automirrored.outlined.Backspace
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Mood
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.SentimentSatisfied
+import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.data.social.CustomSticker
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
 
@@ -680,4 +703,456 @@ fun StickerPickerBottomSheet(
         }
     }
 }
+
+private data class AttachmentGridAction(
+    val key: String,
+    val label: String,
+    val icon: ImageVector,
+    val containerColor: Color,
+    val iconTint: Color,
+    val onClick: () -> Unit
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatAttachmentBottomSheet(
+    onPickGallery: () -> Unit,
+    onOpenCamera: () -> Unit,
+    onOpenSplitBill: () -> Unit,
+    onOpenTransferSaldo: () -> Unit,
+    onOpenShareMoment: () -> Unit,
+    onOpenMood: () -> Unit,
+    onStartVoiceNote: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val actions = remember(
+        onPickGallery, onOpenCamera, onOpenSplitBill,
+        onOpenTransferSaldo, onOpenShareMoment, onOpenMood, onStartVoiceNote
+    ) {
+        listOf(
+            AttachmentGridAction(
+                key = "gallery",
+                label = "Galeri",
+                icon = Icons.Outlined.PhotoLibrary,
+                containerColor = Color(0xFFEDE9FE),
+                iconTint = Color(0xFF6D28D9),
+                onClick = onPickGallery
+            ),
+            AttachmentGridAction(
+                key = "camera",
+                label = "Kamera",
+                icon = Icons.Outlined.CameraAlt,
+                containerColor = Color(0xFFFCE7F3),
+                iconTint = Color(0xFFBE185D),
+                onClick = onOpenCamera
+            ),
+            AttachmentGridAction(
+                key = "split_bill",
+                label = "Split Bill",
+                icon = Icons.Outlined.ReceiptLong,
+                containerColor = Color(0xFFFFEDD5),
+                iconTint = Color(0xFFC2410C),
+                onClick = onOpenSplitBill
+            ),
+            AttachmentGridAction(
+                key = "transfer",
+                label = "Transfer Saldo",
+                icon = Icons.Outlined.SwapHoriz,
+                containerColor = Color(0xFFCCFBF1),
+                iconTint = Color(0xFF0F766E),
+                onClick = onOpenTransferSaldo
+            ),
+            AttachmentGridAction(
+                key = "share_moment",
+                label = "Bagikan Momen",
+                icon = Icons.Outlined.AutoAwesome,
+                containerColor = Color(0xFFDBEAFE),
+                iconTint = Color(0xFF1D4ED8),
+                onClick = onOpenShareMoment
+            ),
+            AttachmentGridAction(
+                key = "mood",
+                label = "Mood",
+                icon = Icons.Outlined.Mood,
+                containerColor = Color(0xFFFEF3C7),
+                iconTint = Color(0xFFB45309),
+                onClick = onOpenMood
+            ),
+            AttachmentGridAction(
+                key = "voice_note",
+                label = "Voice Note",
+                icon = Icons.Outlined.Mic,
+                containerColor = Color(0xFFDCFCE7),
+                iconTint = Color(0xFF15803D),
+                onClick = onStartVoiceNote
+            )
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = "Kirim Lampiran",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            actions.chunked(3).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    rowItems.forEach { item ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    onDismiss()
+                                    item.onClick()
+                                }
+                                .padding(vertical = 8.dp)
+                                .testTag("attach_grid_${item.key}")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(58.dp)
+                                    .clip(CircleShape)
+                                    .background(item.containerColor),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = item.label,
+                                    tint = item.iconTint,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                    repeat(3 - rowItems.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun EmojiStickerBottomPanel(
+    customStickers: List<CustomSticker>,
+    onAppendEmoji: (String) -> Unit,
+    onBackspace: () -> Unit,
+    onSelectBuiltInSticker: (ChatSticker) -> Unit,
+    onSelectCustomSticker: (CustomSticker) -> Unit,
+    onDeleteCustomSticker: (CustomSticker) -> Unit,
+    onCreateStickerFromGallery: () -> Unit,
+    onCreateStickerFromCamera: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = Emoji, 1 = Stiker
+    var selectedEmojiCat by remember { mutableIntStateOf(0) }
+    var showCreateStickerChooser by remember { mutableStateOf(false) }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(292.dp)
+            .testTag("chat_emoji_sticker_panel")
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f)) {
+                    SegmentedButton(
+                        selected = activeTab == 0,
+                        onClick = { activeTab = 0 },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        icon = {
+                            Icon(
+                                Icons.Outlined.SentimentSatisfied,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("panel_tab_emoji")
+                    ) {
+                        Text("Emoji", maxLines = 1)
+                    }
+                    SegmentedButton(
+                        selected = activeTab == 1,
+                        onClick = { activeTab = 1 },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                        icon = {
+                            Icon(
+                                Icons.Outlined.StickyNote2,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("panel_tab_sticker")
+                    ) {
+                        Text("Stiker", maxLines = 1)
+                    }
+                }
+                if (activeTab == 0) {
+                    IconButton(
+                        onClick = onBackspace,
+                        modifier = Modifier.testTag("panel_emoji_backspace_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.Backspace,
+                            contentDescription = "Hapus karakter",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.testTag("panel_close_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Tutup panel",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            if (activeTab == 0) {
+                val categories = SocialConstants.EXTENDED_EMOJI_CATEGORIES
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    categories.forEachIndexed { idx, (name, _) ->
+                        FilterChip(
+                            selected = selectedEmojiCat == idx,
+                            onClick = { selectedEmojiCat = idx },
+                            label = { Text(name, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                val emojis = categories.getOrNull(selectedEmojiCat)?.second ?: emptyList()
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 48.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    items(emojis, key = { "panel_emoji_${selectedEmojiCat}_$it" }) { emoji ->
+                        Surface(
+                            onClick = { onAppendEmoji(emoji) },
+                            shape = CircleShape,
+                            color = Color.Transparent
+                        ) {
+                            Box(
+                                modifier = Modifier.size(48.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(text = emoji, fontSize = 24.sp)
+                            }
+                        }
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // + Buat Stiker tile
+                    item(key = "create_custom_sticker") {
+                        Surface(
+                            onClick = { showCreateStickerChooser = true },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .height(86.dp)
+                                .testTag("create_sticker_tile")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Add,
+                                    contentDescription = "Buat Stiker baru",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Buat Stiker",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+
+                    // User's saved custom stickers
+                    items(customStickers, key = { "custom_${it.id}" }) { sticker ->
+                        val model = remember(sticker.dataUri) {
+                            SocialMediaHelper.toCoilImageModel(sticker.dataUri)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(86.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                .combinedClickable(
+                                    onClick = { onSelectCustomSticker(sticker) },
+                                    onLongClick = { onDeleteCustomSticker(sticker) }
+                                )
+                                .testTag("custom_sticker_item_${sticker.id}")
+                        ) {
+                            AsyncImage(
+                                model = model,
+                                contentDescription = sticker.label,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(topStart = 8.dp),
+                                color = Color.Black.copy(alpha = 0.45f),
+                                modifier = Modifier.align(Alignment.BottomEnd)
+                            ) {
+                                Text(
+                                    text = "Kustom",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Built-in stickers
+                    items(ChatStickerPack.ALL, key = { "builtin_${it.id}" }) { sticker ->
+                        Surface(
+                            onClick = { onSelectBuiltInSticker(sticker) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(sticker.accentHex).copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .height(86.dp)
+                                .testTag("sticker_item_${sticker.id}")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(text = sticker.emoji, fontSize = 30.sp)
+                                Text(
+                                    text = sticker.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color(0xFF2B2238),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCreateStickerChooser) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showCreateStickerChooser = false },
+            title = { androidx.compose.material3.Text("Buat Stiker dari Foto") },
+            text = {
+                androidx.compose.material3.Text(
+                    "Pilih foto dari galeri atau ambil dengan kamera. Stiker akan dipotong persegi otomatis dan disimpan ke koleksimu.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    onClick = {
+                        showCreateStickerChooser = false
+                        onCreateStickerFromCamera()
+                    },
+                    modifier = Modifier.testTag("sticker_source_camera_btn")
+                ) {
+                    Icon(Icons.Outlined.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    androidx.compose.material3.Text("Kamera")
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.OutlinedButton(
+                    onClick = {
+                        showCreateStickerChooser = false
+                        onCreateStickerFromGallery()
+                    },
+                    modifier = Modifier.testTag("sticker_source_gallery_btn")
+                ) {
+                    Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    androidx.compose.material3.Text("Galeri")
+                }
+            }
+        )
+    }
+}
+
 

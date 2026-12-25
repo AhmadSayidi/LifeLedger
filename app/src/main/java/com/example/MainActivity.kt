@@ -300,6 +300,9 @@ private fun LifeLedgerRootScaffold(
     var showChatSplitBillDialog by remember { mutableStateOf(false) }
     var showChatShareSheet by remember { mutableStateOf(false) }
     var showGlobalShareSheet by remember { mutableStateOf(false) }
+    var globalShareDefaultToStatus by remember { mutableStateOf(false) }
+    var showTransferSaldoSheet by remember { mutableStateOf(false) }
+    var transferPreselectedFriend by remember { mutableStateOf<com.example.data.social.RemoteFriendEntry?>(null) }
     var globalShareInitialCard by remember { mutableStateOf<com.example.data.social.ShareableAppCard?>(null) }
     var showRewardShopDialog by remember { mutableStateOf(false) }
     var showExitDemoConfirm by remember { mutableStateOf(false) }
@@ -556,6 +559,11 @@ private fun LifeLedgerRootScaffold(
                 isUploadingMoment = isUploadingMoment,
                 momentUploadProgress = momentUploadProgress,
                 onPostDailyMoment = { uri, caption, onDone -> vm.postDailyMoment(uri, caption, onDone) },
+                onOpenShareMomentForStatus = {
+                    globalShareInitialCard = null
+                    globalShareDefaultToStatus = true
+                    showGlobalShareSheet = true
+                },
                 onToggleMomentReaction = { moment, emoji -> vm.toggleMomentReaction(moment, emoji) },
                 onReplyToDailyMoment = { moment, text -> vm.replyToDailyMoment(moment, text) },
                 onDeleteDailyMoment = { moment -> vm.deleteDailyMoment(moment) },
@@ -612,6 +620,7 @@ private fun LifeLedgerRootScaffold(
                 snackbarHostState = snackbarHostState,
                 onSendText = { msg, replyTo -> vm.sendChatText(friend.friendUid, msg, replyTo) },
                 onSendSticker = { stickerId -> vm.sendChatSticker(friend.friendUid, stickerId) },
+                onSendCustomSticker = { sticker -> vm.sendChatCustomSticker(friend.friendUid, sticker) },
                 onSendImage = { uri, caption -> vm.sendChatImage(friend.friendUid, uri, caption) },
                 onSendVoiceNote = { file, dur -> vm.sendChatVoiceNote(friend.friendUid, file, dur) },
                 onToggleReaction = { msg, emoji -> vm.toggleChatMessageReaction(friend.friendUid, msg, emoji) },
@@ -620,6 +629,12 @@ private fun LifeLedgerRootScaffold(
                 onDeleteSplitBill = { bill -> vm.deleteSplitBill(bill) },
                 onShareMood = { level, label, note -> vm.shareMoodInChat(friend.friendUid, level, label, note) },
                 onOpenCreateSplitBill = { showChatSplitBillDialog = true },
+                onOpenTransferSaldo = {
+                    transferPreselectedFriend = friend
+                    showTransferSaldoSheet = true
+                },
+                onAcceptTransfer = { msg, acc -> vm.acceptFriendTransfer(msg, acc) },
+                onDeclineTransfer = { msg -> vm.declineFriendTransfer(msg) },
                 onOpenShareAppData = { showChatShareSheet = true },
                 onOpenSplitBillsTab = {
                     vm.closeChat()
@@ -659,6 +674,11 @@ private fun LifeLedgerRootScaffold(
                     state = state,
                     socialState = socialState,
                     preselectedFriend = friend,
+                    onOpenTransferSaldo = {
+                        showChatShareSheet = false
+                        transferPreselectedFriend = friend
+                        showTransferSaldoSheet = true
+                    },
                     onSendToChat = { targetUid, card, note ->
                         vm.sendChatAppCard(targetUid, card, note) {
                             showChatShareSheet = false
@@ -670,6 +690,23 @@ private fun LifeLedgerRootScaffold(
                         }
                     },
                     onDismiss = { showChatShareSheet = false }
+                )
+            }
+            if (showTransferSaldoSheet && socialState.isSignedIn) {
+                com.example.ui.social.TransferSaldoBottomSheet(
+                    friends = socialState.friends.filter { it.friendUid in socialState.acceptedRequestUids },
+                    accounts = state.finance.accounts,
+                    preselectedFriend = transferPreselectedFriend ?: friend,
+                    onSubmitTransfer = { targetFriend, amount, sourceAccount, note ->
+                        vm.sendFriendTransfer(targetFriend, amount, sourceAccount, note) {
+                            showTransferSaldoSheet = false
+                            transferPreselectedFriend = null
+                        }
+                    },
+                    onDismiss = {
+                        showTransferSaldoSheet = false
+                        transferPreselectedFriend = null
+                    }
                 )
             }
             return
@@ -1004,6 +1041,11 @@ private fun LifeLedgerRootScaffold(
                                 isUploadingMoment = isUploadingMoment,
                                 momentUploadProgress = momentUploadProgress,
                                 onPostDailyMoment = { uri, caption, onDone -> vm.postDailyMoment(uri, caption, onDone) },
+                                onOpenShareMomentForStatus = {
+                                    globalShareInitialCard = null
+                                    globalShareDefaultToStatus = true
+                                    showGlobalShareSheet = true
+                                },
                                 onToggleMomentReaction = { moment, emoji -> vm.toggleMomentReaction(moment, emoji) },
                                 onReplyToDailyMoment = { moment, text -> vm.replyToDailyMoment(moment, text) },
                                 onDeleteDailyMoment = { moment -> vm.deleteDailyMoment(moment) },
@@ -1125,21 +1167,50 @@ private fun LifeLedgerRootScaffold(
             state = state,
             socialState = socialState,
             initialCard = globalShareInitialCard,
+            defaultToStatus = globalShareDefaultToStatus,
+            onOpenTransferSaldo = {
+                showGlobalShareSheet = false
+                globalShareInitialCard = null
+                globalShareDefaultToStatus = false
+                transferPreselectedFriend = null
+                showTransferSaldoSheet = true
+            },
             onSendToChat = { targetUid, card, note ->
                 vm.sendChatAppCard(targetUid, card, note) {
                     showGlobalShareSheet = false
                     globalShareInitialCard = null
+                    globalShareDefaultToStatus = false
                 }
             },
             onPostToStatus = { card, caption ->
                 vm.postAppCardDailyMoment(card, caption) {
                     showGlobalShareSheet = false
                     globalShareInitialCard = null
+                    globalShareDefaultToStatus = false
                 }
             },
             onDismiss = {
                 showGlobalShareSheet = false
                 globalShareInitialCard = null
+                globalShareDefaultToStatus = false
+            }
+        )
+    }
+
+    if (showTransferSaldoSheet && socialState.isSignedIn) {
+        com.example.ui.social.TransferSaldoBottomSheet(
+            friends = socialState.friends.filter { it.friendUid in socialState.acceptedRequestUids },
+            accounts = state.finance.accounts,
+            preselectedFriend = transferPreselectedFriend,
+            onSubmitTransfer = { targetFriend, amount, sourceAccount, note ->
+                vm.sendFriendTransfer(targetFriend, amount, sourceAccount, note) {
+                    showTransferSaldoSheet = false
+                    transferPreselectedFriend = null
+                }
+            },
+            onDismiss = {
+                showTransferSaldoSheet = false
+                transferPreselectedFriend = null
             }
         )
     }

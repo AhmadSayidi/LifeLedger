@@ -134,6 +134,7 @@ fun SocialScreen(
     isUploadingMoment: Boolean = false,
     momentUploadProgress: Float = 0f,
     onPostDailyMoment: (Uri, String, () -> Unit) -> Unit = { _, _, _ -> },
+    onOpenShareMomentForStatus: () -> Unit = {},
     onToggleMomentReaction: (RemoteDailyMoment, String) -> Unit = { _, _ -> },
     onReplyToDailyMoment: (RemoteDailyMoment, String) -> Unit = { _, _ -> },
     onDeleteDailyMoment: (RemoteDailyMoment) -> Unit = {},
@@ -831,6 +832,7 @@ fun SocialScreen(
                                     isUploading = isUploadingMoment,
                                     uploadProgress = momentUploadProgress,
                                     onPostMoment = onPostDailyMoment,
+                                    onOpenShareMomentForStatus = onOpenShareMomentForStatus,
                                     onToggleReaction = onToggleMomentReaction,
                                     onReplyToStory = onReplyToDailyMoment,
                                     onDeleteMoment = onDeleteDailyMoment,
@@ -1283,14 +1285,19 @@ private fun WhatsAppChatRow(
     val previewText = when {
         !hasChat -> "Ketuk untuk mulai mengobrol"
         summary?.lastMessageType == SocialConstants.MSG_STICKER -> {
-            val s = ChatStickerPack.findById(summary.lastMessageText)
-            if (s != null) "${s.emoji} ${s.label}" else "Stiker"
+            if (com.example.data.social.CustomStickerStore.isCustomStickerText(summary.lastMessageText)) {
+                "Stiker Kustom"
+            } else {
+                val s = ChatStickerPack.findById(summary.lastMessageText)
+                if (s != null) "${s.emoji} ${s.label}" else "Stiker"
+            }
         }
         summary?.lastMessageType == SocialConstants.MSG_IMAGE -> summary.lastMessageText.ifBlank { "Foto" }
         summary?.lastMessageType == SocialConstants.MSG_VOICE -> "Voice Note"
         summary?.lastMessageType == SocialConstants.MSG_MOOD -> "Mood hari ini"
         summary?.lastMessageType == SocialConstants.MSG_SPLIT_BILL -> "Split Bill: ${summary.lastMessageText}"
-        summary?.lastMessageType == SocialConstants.MSG_APP_CARD -> "Kartu: ${summary.lastMessageText.ifBlank { "Data App" }}"
+        summary?.lastMessageType == SocialConstants.MSG_TRANSFER -> summary.lastMessageText.ifBlank { "Transfer Saldo" }
+        summary?.lastMessageType == SocialConstants.MSG_APP_CARD -> "Momen: ${summary.lastMessageText.ifBlank { "Kartu Momen" }}"
         else -> summary?.lastMessageText?.ifBlank { "Pesan baru" } ?: ""
     }
 

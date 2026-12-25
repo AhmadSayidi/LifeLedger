@@ -16,6 +16,7 @@ object SocialConstants {
     const val MSG_VOICE = "VOICE"
     const val MSG_STICKER = "STICKER"
     const val MSG_APP_CARD = "APP_CARD"
+    const val MSG_TRANSFER = "TRANSFER"
     const val REPLY_TYPE_STATUS = "STATUS"
 
     const val STATUS_PHOTO = "PHOTO"
@@ -25,6 +26,13 @@ object SocialConstants {
     const val APP_CARD_HABIT = "HABIT"
     const val APP_CARD_ACTIVITY = "ACTIVITY"
     const val APP_CARD_JOURNAL = "JOURNAL"
+    const val APP_CARD_INSIGHTS = "INSIGHTS"
+    const val APP_CARD_MOOD_BUBBLE = "MOOD_BUBBLE"
+    const val APP_CARD_MOOD_CALENDAR = "MOOD_CALENDAR"
+
+    const val TRANSFER_PENDING = "PENDING"
+    const val TRANSFER_ACCEPTED = "ACCEPTED"
+    const val TRANSFER_DECLINED = "DECLINED"
 
     const val STORY_TTL_MS: Long = 24L * 60L * 60L * 1000L
 
@@ -91,7 +99,14 @@ data class RemoteChatMessage(
     val cardTitle: String? = null,
     val cardSubtitle: String? = null,
     val cardMetric: String? = null,
+    val cardPayload: String? = null,
     val cardHideAmount: Boolean = false,
+    val transferId: String? = null,
+    val transferAmount: Long? = null,
+    val transferStatus: String? = null,
+    val transferAccountId: Long? = null,
+    val transferAccountName: String? = null,
+    val transferReceiverUid: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
@@ -100,11 +115,12 @@ data class ShareableAppCard(
     val title: String,
     val subtitle: String = "",
     val metricText: String = "",
-    val hideAmount: Boolean = false
+    val hideAmount: Boolean = false,
+    val payload: String = ""
 ) {
     fun previewLabel(): String {
         val parts = listOf(title.trim(), metricText.trim()).filter { it.isNotEmpty() }
-        return parts.joinToString(" • ").ifBlank { "Kartu Data App" }
+        return parts.joinToString(" • ").ifBlank { "Kartu Momen" }
     }
 }
 
@@ -156,8 +172,29 @@ data class RemoteDailyMoment(
     val cardTitle: String? = null,
     val cardSubtitle: String? = null,
     val cardMetric: String? = null,
+    val cardPayload: String? = null,
     val cardHideAmount: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RemoteFriendTransfer(
+    val transferId: String = "",
+    val chatId: String = "",
+    val messageId: String = "",
+    val senderUid: String = "",
+    val senderName: String = "",
+    val receiverUid: String = "",
+    val receiverName: String = "",
+    val participantUids: List<String> = emptyList(),
+    val amount: Long = 0L,
+    val note: String = "",
+    val senderAccountId: Long? = null,
+    val senderAccountName: String = "",
+    val status: String = SocialConstants.TRANSFER_PENDING,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 data class MediaUploadItem(

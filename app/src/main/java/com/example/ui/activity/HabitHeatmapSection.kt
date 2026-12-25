@@ -122,7 +122,7 @@ fun HabitMonthlyHeatmapCard(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(monthTitle, style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Kalender Heatmap Kebiasaan",
+                    "Kalender Heatmap Rutinitas",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

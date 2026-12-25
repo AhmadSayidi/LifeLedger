@@ -11,8 +11,8 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +44,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddReaction
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -70,9 +71,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -136,6 +141,16 @@ private fun formatStoryRemainingLabel(createdMs: Long?): String {
     }
 }
 
+private data class StoryAuthorGroup(
+    val authorUid: String,
+    val authorName: String,
+    val authorFriendCode: String,
+    val stories: List<RemoteDailyMoment>, // ordered oldest -> newest for playback
+    val hasUnseen: Boolean
+) {
+    val latestStory: RemoteDailyMoment get() = stories.last()
+}
+
 @Composable
 fun DailyMomentsSection(
     currentUid: String,
@@ -144,6 +159,7 @@ fun DailyMomentsSection(
     isUploading: Boolean,
     uploadProgress: Float,
     onPostMoment: (Uri, String, () -> Unit) -> Unit,
+    onOpenShareMomentForStatus: () -> Unit = {},
     onToggleReaction: (RemoteDailyMoment, String) -> Unit,
     onReplyToStory: (RemoteDailyMoment, String) -> Unit = { _, _ -> },
     onDeleteMoment: (RemoteDailyMoment) -> Unit,
@@ -164,29 +180,53 @@ fun DailyMomentsSection(
         }
     }
 
-    val myStory = remember(activeStories, currentUid) {
-        activeStories.firstOrNull { it.authorUid == currentUid }
+    // Group multiple stories per user within 24h
+    val myStoryGroup = remember(activeStories, currentUid, seenTokens) {
+        val list = activeStories
+            .filter { it.authorUid == currentUid }
+            .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+        if (list.isEmpty()) null
+        else StoryAuthorGroup(
+            authorUid = currentUid,
+            authorName = "Status Saya",
+            authorFriendCode = list.last().authorFriendCode,
+            stories = list,
+            hasUnseen = list.any { storySeenToken(it) !in seenTokens }
+        )
     }
-    val friendStories = remember(activeStories, currentUid, seenTokens) {
+
+    val friendGroups = remember(activeStories, currentUid, seenTokens) {
         activeStories
             .filter { it.authorUid != currentUid }
+            .groupBy { it.authorUid }
+            .map { (authorUid, list) ->
+                val ordered = list.sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                val latest = ordered.last()
+                StoryAuthorGroup(
+                    authorUid = authorUid,
+                    authorName = latest.authorName.ifBlank { latest.authorFriendCode },
+                    authorFriendCode = latest.authorFriendCode,
+                    stories = ordered,
+                    hasUnseen = ordered.any { storySeenToken(it) !in seenTokens }
+                )
+            }
             .sortedWith(
-                compareBy<RemoteDailyMoment> { storySeenToken(it) in seenTokens }
-                    .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                compareByDescending<StoryAuthorGroup> { it.hasUnseen }
+                    .thenByDescending { it.latestStory.createdAt?.toDate()?.time ?: 0L }
             )
     }
 
-    val orderedViewerStories = remember(myStory, friendStories) {
+    val orderedGroups = remember(myStoryGroup, friendGroups) {
         buildList {
-            myStory?.let { add(it) }
-            addAll(friendStories)
+            myStoryGroup?.let { add(it) }
+            addAll(friendGroups)
         }
     }
 
     var pendingUri by remember { mutableStateOf<Uri?>(null) }
     var captionDraft by remember { mutableStateOf("") }
     var cameraTempUri by remember { mutableStateOf<Uri?>(null) }
-    var activeViewerIndex by remember { mutableStateOf<Int?>(null) }
+    var activeGroupIndex by remember { mutableStateOf<Int?>(null) }
     var showSourceDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(openCreateTrigger) {
@@ -264,7 +304,7 @@ fun DailyMomentsSection(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = if (friendStories.isNotEmpty()) "${friendStories.size} aktif • 24 jam" else "Hilang dalam 24 jam",
+                text = if (friendGroups.isNotEmpty()) "${friendGroups.size} teman • ${activeStories.size} status" else "Hilang dalam 24 jam",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -284,24 +324,30 @@ fun DailyMomentsSection(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
         ) {
-            // Item 1: Status Saya
+            // Item 1: Status Saya (supports multiple stories)
             item(key = "story_self") {
-                val hasMyStory = myStory != null
-                val myStorySeen = myStory?.let { storySeenToken(it) in seenTokens } ?: true
+                val hasMyStory = myStoryGroup != null
+                val latest = myStoryGroup?.latestStory
+                val segmentStates = myStoryGroup?.stories?.map { storySeenToken(it) !in seenTokens } ?: emptyList()
                 StoryAvatarItem(
-                    label = "Status Saya",
+                    label = if (myStoryGroup != null && myStoryGroup.stories.size > 1) {
+                        "Saya (${myStoryGroup.stories.size})"
+                    } else {
+                        "Status Saya"
+                    },
                     fallbackInitial = "S",
-                    thumbnailUrl = myStory?.imageUrl,
-                    cardCategory = if (myStory?.statusType == SocialConstants.STATUS_APP_CARD) myStory.cardCategory else null,
+                    thumbnailUrl = latest?.imageUrl,
+                    cardCategory = if (latest?.statusType == SocialConstants.STATUS_APP_CARD) latest.cardCategory else null,
                     hasActiveStory = hasMyStory,
-                    isUnseen = hasMyStory && !myStorySeen,
+                    segmentUnseenFlags = segmentStates,
+                    isUnseen = myStoryGroup?.hasUnseen ?: false,
                     showAddBadge = true,
                     isUploading = isUploading,
                     testTag = "story_self_item",
                     onAvatarClick = {
-                        if (myStory != null) {
-                            val idx = orderedViewerStories.indexOfFirst { it.momentId == myStory.momentId }
-                            if (idx >= 0) activeViewerIndex = idx
+                        if (myStoryGroup != null) {
+                            val idx = orderedGroups.indexOfFirst { it.authorUid == currentUid }
+                            if (idx >= 0) activeGroupIndex = idx
                         } else if (!isUploading) {
                             showSourceDialog = true
                         }
@@ -312,26 +358,29 @@ fun DailyMomentsSection(
                 )
             }
 
-            // Accepted friends' active stories
+            // Accepted friends' active story groups (1 circle per user, segmented ring)
             items(
-                items = friendStories,
-                key = { "story_${it.momentId}" }
-            ) { story ->
-                val isUnseen = storySeenToken(story) !in seenTokens
-                val shortName = story.authorName.trim().substringBefore(" ").ifBlank { story.authorFriendCode }
+                items = friendGroups,
+                key = { "story_group_${it.authorUid}" }
+            ) { group ->
+                val latest = group.latestStory
+                val segmentStates = group.stories.map { storySeenToken(it) !in seenTokens }
+                val baseName = group.authorName.trim().substringBefore(" ").ifBlank { group.authorFriendCode }
+                val label = if (group.stories.size > 1) "$baseName (${group.stories.size})" else baseName
                 StoryAvatarItem(
-                    label = shortName,
-                    fallbackInitial = (story.authorName.firstOrNull() ?: 'T').uppercase(),
-                    thumbnailUrl = story.imageUrl,
-                    cardCategory = if (story.statusType == SocialConstants.STATUS_APP_CARD) story.cardCategory else null,
+                    label = label,
+                    fallbackInitial = (group.authorName.firstOrNull() ?: 'T').uppercase(),
+                    thumbnailUrl = latest.imageUrl,
+                    cardCategory = if (latest.statusType == SocialConstants.STATUS_APP_CARD) latest.cardCategory else null,
                     hasActiveStory = true,
-                    isUnseen = isUnseen,
+                    segmentUnseenFlags = segmentStates,
+                    isUnseen = group.hasUnseen,
                     showAddBadge = false,
                     isUploading = false,
-                    testTag = "story_item_${story.momentId}",
+                    testTag = "story_item_${group.authorUid}",
                     onAvatarClick = {
-                        val idx = orderedViewerStories.indexOfFirst { it.momentId == story.momentId }
-                        if (idx >= 0) activeViewerIndex = idx
+                        val idx = orderedGroups.indexOfFirst { it.authorUid == group.authorUid }
+                        if (idx >= 0) activeGroupIndex = idx
                     }
                 )
             }
@@ -343,38 +392,78 @@ fun DailyMomentsSection(
             onDismissRequest = { showSourceDialog = false },
             title = { Text("Buat Status / Story") },
             text = {
-                Text(
-                    "Bagikan foto singkat untuk teman dekat yang sudah diterima. Status akan otomatis hilang setelah 24 jam.",
-                    style = MaterialTheme.typography.bodySmall
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Kamu bisa membuat banyak status dalam 24 jam. Pilih sumber status:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = {
+                            showSourceDialog = false
+                            launchCamera()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("moments_source_camera_btn")
+                    ) {
+                        Icon(Icons.Outlined.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Kamera")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showSourceDialog = false
+                            galleryPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("moments_source_gallery_btn")
+                    ) {
+                        Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Galeri")
+                    }
+                    Surface(
+                        onClick = {
+                            showSourceDialog = false
+                            onOpenShareMomentForStatus()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("moments_source_share_card_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Bagikan Momen",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        showSourceDialog = false
-                        launchCamera()
-                    },
-                    modifier = Modifier.testTag("moments_source_camera_btn")
-                ) {
-                    Icon(Icons.Outlined.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Kamera")
-                }
-            },
-            dismissButton = {
-                OutlinedButton(
-                    onClick = {
-                        showSourceDialog = false
-                        galleryPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    modifier = Modifier.testTag("moments_source_gallery_btn")
-                ) {
-                    Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Galeri")
-                }
+                TextButton(onClick = { showSourceDialog = false }) { Text("Tutup") }
             }
         )
     }
@@ -420,24 +509,25 @@ fun DailyMomentsSection(
         )
     }
 
-    activeViewerIndex?.let { startIndex ->
-        if (orderedViewerStories.isNotEmpty()) {
+    activeGroupIndex?.let { startGroupIdx ->
+        if (orderedGroups.isNotEmpty()) {
             StoryViewerDialog(
-                stories = orderedViewerStories,
-                initialIndex = startIndex.coerceIn(0, orderedViewerStories.lastIndex),
+                groups = orderedGroups,
+                initialGroupIndex = startGroupIdx.coerceIn(0, orderedGroups.lastIndex),
                 currentUid = currentUid,
                 onMarkSeen = { markStorySeen(it) },
                 onToggleReaction = onToggleReaction,
                 onReplyToStory = onReplyToStory,
                 onAddOrReplaceStory = {
-                    activeViewerIndex = null
+                    activeGroupIndex = null
                     showSourceDialog = true
                 },
                 onDeleteStory = { m ->
                     onDeleteMoment(m)
-                    activeViewerIndex = null
+                    val remaining = activeStories.count { it.authorUid == m.authorUid } - 1
+                    if (remaining <= 0) activeGroupIndex = null
                 },
-                onDismiss = { activeViewerIndex = null }
+                onDismiss = { activeGroupIndex = null }
             )
         }
     }
@@ -450,6 +540,7 @@ private fun StoryAvatarItem(
     thumbnailUrl: String?,
     cardCategory: String? = null,
     hasActiveStory: Boolean,
+    segmentUnseenFlags: List<Boolean> = emptyList(),
     isUnseen: Boolean,
     showAddBadge: Boolean,
     isUploading: Boolean,
@@ -458,34 +549,55 @@ private fun StoryAvatarItem(
     onAddBadgeClick: () -> Unit = onAvatarClick
 ) {
     val primary = MaterialTheme.colorScheme.primary
-    val tertiary = MaterialTheme.colorScheme.tertiary
     val grayRing = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
-
-    val ringBrush = remember(hasActiveStory, isUnseen, primary, tertiary, grayRing) {
-        when {
-            !hasActiveStory -> Brush.linearGradient(listOf(grayRing, grayRing))
-            isUnseen -> Brush.linearGradient(listOf(primary, tertiary, primary))
-            else -> Brush.linearGradient(listOf(grayRing, grayRing))
-        }
-    }
-    val ringWidth = if (hasActiveStory && isUnseen) 3.dp else 2.dp
+    val segmentCount = segmentUnseenFlags.size.coerceAtLeast(1)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .width(74.dp)
+            .width(76.dp)
             .testTag(testTag)
     ) {
         Box(
             modifier = Modifier.size(68.dp),
             contentAlignment = Alignment.Center
         ) {
+            // Segmented ring Canvas (1 segment per story in 24h!)
+            Canvas(modifier = Modifier.size(66.dp)) {
+                val strokePx = if (hasActiveStory && isUnseen) 3.dp.toPx() else 2.dp.toPx()
+                val inset = strokePx / 2f
+                val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                if (!hasActiveStory || segmentCount <= 1) {
+                    drawArc(
+                        color = if (hasActiveStory && isUnseen) primary else grayRing,
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+                } else {
+                    val gapDeg = if (segmentCount >= 8) 6f else 9f
+                    val sweep = (360f - gapDeg * segmentCount) / segmentCount
+                    segmentUnseenFlags.forEachIndexed { idx, unseenSeg ->
+                        val start = -90f + idx * (sweep + gapDeg)
+                        drawArc(
+                            color = if (unseenSeg) primary else grayRing,
+                            startAngle = start,
+                            sweepAngle = sweep.coerceAtLeast(4f),
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+                    }
+                }
+            }
+
             Box(
                 modifier = Modifier
-                    .size(66.dp)
-                    .clip(CircleShape)
-                    .border(ringWidth, ringBrush, CircleShape)
-                    .padding(4.dp)
+                    .size(56.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f))
                     .clickable(onClick = onAvatarClick),
@@ -571,8 +683,8 @@ private fun StoryAvatarItem(
 
 @Composable
 private fun StoryViewerDialog(
-    stories: List<RemoteDailyMoment>,
-    initialIndex: Int,
+    groups: List<StoryAuthorGroup>,
+    initialGroupIndex: Int,
     currentUid: String,
     onMarkSeen: (RemoteDailyMoment) -> Unit,
     onToggleReaction: (RemoteDailyMoment, String) -> Unit,
@@ -582,9 +694,16 @@ private fun StoryViewerDialog(
     onDismiss: () -> Unit
 ) {
     val focusManager = LocalFocusManager.current
-    var currentIndex by remember { mutableIntStateOf(initialIndex) }
-    val safeIndex = currentIndex.coerceIn(0, stories.lastIndex)
-    val story = stories[safeIndex]
+    var groupIndex by remember { mutableIntStateOf(initialGroupIndex) }
+    val safeGroupIdx = groupIndex.coerceIn(0, groups.lastIndex)
+    val group = groups[safeGroupIdx]
+    val stories = group.stories
+
+    var storyIndex by remember(safeGroupIdx, group.authorUid) {
+        mutableIntStateOf(0)
+    }
+    val safeStoryIdx = storyIndex.coerceIn(0, stories.lastIndex)
+    val story = stories[safeStoryIdx]
     val isMine = story.authorUid == currentUid
 
     var replyDraft by remember(story.momentId) { mutableStateOf("") }
@@ -592,14 +711,35 @@ private fun StoryViewerDialog(
     var showReactionBar by remember(story.momentId) { mutableStateOf(false) }
     var showEmojiPickerSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    val progressAnim = remember(safeIndex, story.momentId) { Animatable(0f) }
+    val progressAnim = remember(safeGroupIdx, safeStoryIdx, story.momentId) { Animatable(0f) }
     val isPaused = showEmojiPickerSheet || showDeleteConfirm || showReactionBar || isReplyFocused || replyDraft.isNotBlank()
+
+    fun goNext() {
+        if (safeStoryIdx < stories.lastIndex) {
+            storyIndex = safeStoryIdx + 1
+        } else if (safeGroupIdx < groups.lastIndex) {
+            groupIndex = safeGroupIdx + 1
+            storyIndex = 0
+        } else {
+            onDismiss()
+        }
+    }
+
+    fun goPrev() {
+        if (safeStoryIdx > 0) {
+            storyIndex = safeStoryIdx - 1
+        } else if (safeGroupIdx > 0) {
+            val prevGroupIdx = safeGroupIdx - 1
+            groupIndex = prevGroupIdx
+            storyIndex = groups[prevGroupIdx].stories.lastIndex
+        }
+    }
 
     LaunchedEffect(story.momentId, story.createdAt) {
         onMarkSeen(story)
     }
 
-    LaunchedEffect(safeIndex, story.momentId, isPaused) {
+    LaunchedEffect(safeGroupIdx, safeStoryIdx, story.momentId, isPaused) {
         if (!isPaused) {
             val remainingFraction = (1f - progressAnim.value).coerceIn(0f, 1f)
             val remainingMs = (STORY_AUTO_ADVANCE_MS * remainingFraction).toInt().coerceAtLeast(100)
@@ -607,16 +747,17 @@ private fun StoryViewerDialog(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = remainingMs, easing = LinearEasing)
             )
-            if (safeIndex < stories.lastIndex) {
-                currentIndex = safeIndex + 1
-            } else {
-                onDismiss()
-            }
+            goNext()
         }
     }
 
     val createdMs = story.createdAt?.toDate()?.time
-    val timeText = "${formatStoryRelativeTime(createdMs)} • ${formatStoryRemainingLabel(createdMs)}"
+    val timeText = buildString {
+        if (stories.size > 1) append("${safeStoryIdx + 1}/${stories.size} • ")
+        append(formatStoryRelativeTime(createdMs))
+        append(" • ")
+        append(formatStoryRemainingLabel(createdMs))
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -653,6 +794,7 @@ private fun StoryViewerDialog(
                         subtitle = story.cardSubtitle.orEmpty(),
                         metricText = story.cardMetric.orEmpty(),
                         hideAmount = story.cardHideAmount,
+                        payload = story.cardPayload.orEmpty(),
                         isDarkBackdrop = true
                     )
                 }
@@ -678,9 +820,7 @@ private fun StoryViewerDialog(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
-                        ) {
-                            if (safeIndex > 0) currentIndex = safeIndex - 1
-                        }
+                        ) { goPrev() }
                 )
                 Box(
                     modifier = Modifier
@@ -689,13 +829,11 @@ private fun StoryViewerDialog(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
-                        ) {
-                            if (safeIndex < stories.lastIndex) currentIndex = safeIndex + 1 else onDismiss()
-                        }
+                        ) { goNext() }
                 )
             }
 
-            // Top gradient scrim + segmented progress + header
+            // Top gradient scrim + segmented progress matching current author's story count
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -715,8 +853,8 @@ private fun StoryViewerDialog(
                 ) {
                     stories.forEachIndexed { idx, _ ->
                         val barProgress = when {
-                            idx < safeIndex -> 1f
-                            idx == safeIndex -> progressAnim.value
+                            idx < safeStoryIdx -> 1f
+                            idx == safeStoryIdx -> progressAnim.value
                             else -> 0f
                         }
                         Box(
@@ -786,8 +924,8 @@ private fun StoryViewerDialog(
                             modifier = Modifier.testTag("story_replace_btn")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.CameraAlt,
-                                contentDescription = "Ganti status",
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = "Tambah status baru",
                                 tint = Color.White
                             )
                         }

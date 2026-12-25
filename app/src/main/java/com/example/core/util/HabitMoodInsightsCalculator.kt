@@ -126,4 +126,59 @@ object HabitMoodInsightsCalculator {
             topHabitMoodCorrelation = correlationText
         )
     }
+
+    data class DailyTrendPoint(
+        val isoDate: String,
+        val shortLabel: String, // e.g., "25" or "25/12"
+        val moodLevel: Int?, // 1..5 or null
+        val routineAndActivityCount: Int
+    )
+
+    fun computeDailyTrendPoints(
+        moods: List<MoodLogEntity>,
+        habitLogs: List<HabitLogEntity>,
+        activeHabitIds: Set<Long>,
+        activityDates: List<String>,
+        daysCount: Int,
+        todayIso: String = todayIsoDate()
+    ): List<DailyTrendPoint> {
+        val safeDays = daysCount.coerceIn(7, 30)
+        val moodByDate = moods.associateBy { it.logDate }
+        val habitDoneByDate = habitLogs
+            .filter { it.completed && (activeHabitIds.isEmpty() || it.habitId in activeHabitIds) }
+            .groupBy { it.logDate }
+            .mapValues { (_, list) -> list.map { it.habitId }.toSet().size }
+        val actCountByDate = activityDates.groupingBy { it }.eachCount()
+
+        return (safeDays - 1 downTo 0).map { offset ->
+            val iso = shiftIsoDate(todayIso, -offset)
+            val label = if (safeDays <= 7) {
+                iso.takeLast(2).trimStart('0').ifEmpty { iso.takeLast(2) }
+            } else {
+                "${iso.takeLast(2).trimStart('0')}/${iso.substring(5, 7).trimStart('0')}"
+            }
+            DailyTrendPoint(
+                isoDate = iso,
+                shortLabel = label,
+                moodLevel = moodByDate[iso]?.moodLevel,
+                routineAndActivityCount = (habitDoneByDate[iso] ?: 0) + (actCountByDate[iso] ?: 0)
+            )
+        }
+    }
+
+    fun computeScheduleCorrelationNote(
+        moods: List<MoodLogEntity>,
+        scheduleDates: List<String>,
+        monthPrefix: String
+    ): String? {
+        val monthMoods = moods.filter { it.logDate.startsWith(monthPrefix) }
+        if (monthMoods.isEmpty()) return null
+        val busyCounts = scheduleDates.filter { it.startsWith(monthPrefix) }.groupingBy { it }.eachCount()
+        val busyMoods = monthMoods.filter { (busyCounts[it.logDate] ?: 0) >= 2 }
+        if (busyMoods.size < 2) return null
+        val topLvl = busyMoods.groupingBy { it.moodLevel }.eachCount().maxByOrNull { it.value }?.key ?: return null
+        val (emoji, label) = moodEmojiAndLabel(topLvl)
+        val avgFmt = String.format(Locale.US, "%.1f", busyMoods.map { it.moodLevel }.average())
+        return "Saat jadwal padat (≥2 agenda), mood tersering adalah $emoji $label (rata-rata $avgFmt/5 dari ${busyMoods.size} hari)."
+    }
 }

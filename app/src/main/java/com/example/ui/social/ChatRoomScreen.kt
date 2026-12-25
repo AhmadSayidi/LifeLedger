@@ -51,6 +51,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Close
@@ -66,12 +67,17 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SentimentSatisfied
-import androidx.compose.material.icons.outlined.Share
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import com.example.data.local.entity.AccountEntity
+import com.example.data.social.CustomSticker
+import com.example.data.social.CustomStickerStore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -153,6 +159,7 @@ fun ChatRoomScreen(
     snackbarHostState: SnackbarHostState,
     onSendText: (String, RemoteChatMessage?) -> Unit,
     onSendSticker: (String) -> Unit = {},
+    onSendCustomSticker: (CustomSticker) -> Unit = {},
     onSendImage: (Uri, String) -> Unit = { _, _ -> },
     onSendVoiceNote: (File, Long) -> Unit = { _, _ -> },
     onToggleReaction: (RemoteChatMessage, String) -> Unit = { _, _ -> },
@@ -161,12 +168,16 @@ fun ChatRoomScreen(
     onDeleteSplitBill: (RemoteSplitBill) -> Unit = {},
     onShareMood: (Int, String, String) -> Unit,
     onOpenCreateSplitBill: () -> Unit,
+    onOpenTransferSaldo: () -> Unit = {},
+    onAcceptTransfer: (RemoteChatMessage, AccountEntity?) -> Unit = { _, _ -> },
+    onDeclineTransfer: (RemoteChatMessage) -> Unit = {},
     onOpenShareAppData: () -> Unit = {},
     onOpenSplitBillsTab: () -> Unit,
     onShowToast: (String) -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val chatId = remember(currentUid, friend.friendUid) {
         SocialConstants.buildChatId(currentUid, friend.friendUid)
     }
@@ -175,14 +186,17 @@ fun ChatRoomScreen(
     }
     val playbackState by VoiceNotePlayer.state.collectAsStateWithLifecycle()
     val recorder = remember(context) { VoiceNoteRecorder(context) }
+    var customStickers by remember(context) { mutableStateOf(CustomStickerStore.loadStickers(context)) }
+    var pendingDeleteCustomSticker by remember { mutableStateOf<CustomSticker?>(null) }
 
     var textDraft by remember { mutableStateOf("") }
     var showMoodDialog by remember { mutableStateOf(false) }
-    var showAttachMenu by remember { mutableStateOf(false) }
-    var showStickerSheet by remember { mutableStateOf(false) }
+    var showAttachSheet by remember { mutableStateOf(false) }
+    var showEmojiStickerPanel by remember { mutableStateOf(false) }
     var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var photoCaptionDraft by remember { mutableStateOf("") }
     var cameraTempUri by remember { mutableStateOf<Uri?>(null) }
+    var stickerCameraTempUri by remember { mutableStateOf<Uri?>(null) }
     var previewImage by remember { mutableStateOf<Pair<String, String>?>(null) }
     var actionSheetMessage by remember { mutableStateOf<RemoteChatMessage?>(null) }
     var emojiPickerTargetMessage by remember { mutableStateOf<RemoteChatMessage?>(null) }
@@ -191,6 +205,7 @@ fun ChatRoomScreen(
     var deletingMessage by remember { mutableStateOf<RemoteChatMessage?>(null) }
     var replyingToMessage by remember { mutableStateOf<RemoteChatMessage?>(null) }
     var deletingSplitBill by remember { mutableStateOf<RemoteSplitBill?>(null) }
+    var acceptingTransferMsg by remember { mutableStateOf<RemoteChatMessage?>(null) }
 
     val splitBillMap = remember(splitBills) { splitBills.associateBy { it.billId } }
 
@@ -213,6 +228,7 @@ fun ChatRoomScreen(
                 recordElapsedMs = 0L
                 recordAmplitudes.clear()
             }
+            showEmojiStickerPanel -> showEmojiStickerPanel = false
             replyingToMessage != null -> replyingToMessage = null
             else -> onBack()
         }
@@ -282,6 +298,59 @@ fun ChatRoomScreen(
             cameraLauncher.launch(uri)
         } else {
             onShowToast("Izin kamera diperlukan untuk mengambil foto.")
+        }
+    }
+
+    fun handleNewStickerUri(uri: Uri) {
+        scope.launch {
+            CustomStickerStore.createAndSaveSticker(context, uri)
+                .onSuccess { created ->
+                    customStickers = CustomStickerStore.loadStickers(context)
+                    onShowToast("Stiker kustom berhasil dibuat!")
+                    onSendCustomSticker(created)
+                }
+                .onFailure { err ->
+                    onShowToast(err.message ?: "Gagal membuat stiker.")
+                }
+        }
+    }
+
+    val stickerGalleryPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) handleNewStickerUri(uri)
+    }
+
+    val stickerCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = stickerCameraTempUri
+        if (success && uri != null) handleNewStickerUri(uri)
+    }
+
+    val stickerCameraPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val (_, uri) = SocialMediaHelper.createTempCameraCaptureUri(context)
+            stickerCameraTempUri = uri
+            stickerCameraLauncher.launch(uri)
+        } else {
+            onShowToast("Izin kamera diperlukan untuk membuat stiker.")
+        }
+    }
+
+    fun startStickerCamera() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            val (_, uri) = SocialMediaHelper.createTempCameraCaptureUri(context)
+            stickerCameraTempUri = uri
+            stickerCameraLauncher.launch(uri)
+        } else {
+            stickerCameraPermLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
@@ -565,13 +634,14 @@ fun ChatRoomScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         IconButton(
-                                            onClick = { showStickerSheet = true },
+                                            onClick = { showEmojiStickerPanel = !showEmojiStickerPanel },
                                             modifier = Modifier.testTag("chat_sticker_button")
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Outlined.SentimentSatisfied,
-                                                contentDescription = "Stiker",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                imageVector = if (showEmojiStickerPanel) Icons.Outlined.Close else Icons.Outlined.SentimentSatisfied,
+                                                contentDescription = "Emoji & Stiker",
+                                                tint = if (showEmojiStickerPanel) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                         Box(
@@ -607,72 +677,18 @@ fun ChatRoomScreen(
                                                     .testTag("chat_message_input")
                                             )
                                         }
-                                        Box {
-                                            IconButton(
-                                                onClick = { showAttachMenu = true },
-                                                modifier = Modifier.testTag("chat_attach_button")
-                                            ) {
-                                                Icon(
-                                                    Icons.Outlined.AttachFile,
-                                                    contentDescription = "Lampiran foto atau voice note",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            DropdownMenu(
-                                                expanded = showAttachMenu,
-                                                onDismissRequest = { showAttachMenu = false }
-                                            ) {
-                                                DropdownMenuItem(
-                                                    text = { Text("Kamera") },
-                                                    leadingIcon = { Icon(Icons.Outlined.CameraAlt, contentDescription = null) },
-                                                    onClick = {
-                                                        showAttachMenu = false
-                                                        startCameraCapture()
-                                                    }
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text("Galeri (Foto)") },
-                                                    leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
-                                                    onClick = {
-                                                        showAttachMenu = false
-                                                        galleryPicker.launch(
-                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                        )
-                                                    }
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text("Voice Note") },
-                                                    leadingIcon = { Icon(Icons.Outlined.Mic, contentDescription = null) },
-                                                    onClick = {
-                                                        showAttachMenu = false
-                                                        startVoiceNote()
-                                                    }
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text("Bagikan Mood") },
-                                                    leadingIcon = { Icon(Icons.Outlined.Mood, contentDescription = null) },
-                                                    onClick = {
-                                                        showAttachMenu = false
-                                                        showMoodDialog = true
-                                                    }
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text("Split Bill") },
-                                                    leadingIcon = { Icon(Icons.Outlined.ReceiptLong, contentDescription = null) },
-                                                    onClick = {
-                                                        showAttachMenu = false
-                                                        onOpenCreateSplitBill()
-                                                    }
-                                                )
-                                                DropdownMenuItem(
-                                                    text = { Text("Bagikan Data App") },
-                                                    leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
-                                                    onClick = {
-                                                        showAttachMenu = false
-                                                        onOpenShareAppData()
-                                                    }
-                                                )
-                                            }
+                                        IconButton(
+                                            onClick = {
+                                                showEmojiStickerPanel = false
+                                                showAttachSheet = true
+                                            },
+                                            modifier = Modifier.testTag("chat_attach_button")
+                                        ) {
+                                            Icon(
+                                                Icons.Outlined.AttachFile,
+                                                contentDescription = "Kirim lampiran",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         }
                                     }
                                 }
@@ -699,6 +715,54 @@ fun ChatRoomScreen(
                                 }
                             }
                         }
+                    }
+
+                    // Inline WhatsApp-style Emoji | Stiker bottom panel
+                    AnimatedVisibility(
+                        visible = showEmojiStickerPanel && !isRecording,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        EmojiStickerBottomPanel(
+                            customStickers = customStickers,
+                            onAppendEmoji = { emoji ->
+                                if (textDraft.length + emoji.length <= 500) {
+                                    textDraft += emoji
+                                }
+                            },
+                            onBackspace = {
+                                if (textDraft.isNotEmpty()) {
+                                    val len = textDraft.length
+                                    val cp = Character.codePointBefore(textDraft, len)
+                                    textDraft = textDraft.substring(0, (len - Character.charCount(cp)).coerceAtLeast(0))
+                                }
+                            },
+                            onSelectBuiltInSticker = { sticker ->
+                                if (ensureSignedInForAction()) {
+                                    onSendSticker(sticker.id)
+                                    showEmojiStickerPanel = false
+                                }
+                            },
+                            onSelectCustomSticker = { sticker ->
+                                if (ensureSignedInForAction()) {
+                                    onSendCustomSticker(sticker)
+                                    showEmojiStickerPanel = false
+                                }
+                            },
+                            onDeleteCustomSticker = { sticker ->
+                                pendingDeleteCustomSticker = sticker
+                            },
+                            onCreateStickerFromGallery = {
+                                stickerGalleryPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onCreateStickerFromCamera = {
+                                startStickerCamera()
+                            },
+                            onClose = { showEmojiStickerPanel = false },
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
                     }
                 }
             }
@@ -867,7 +931,9 @@ fun ChatRoomScreen(
                                         )
                                     },
                                     onOpenSplitBills = onOpenSplitBillsTab,
-                                    onRequestDeleteSplitBill = { bill -> deletingSplitBill = bill }
+                                    onRequestDeleteSplitBill = { bill -> deletingSplitBill = bill },
+                                    onAcceptTransfer = { tMsg -> acceptingTransferMsg = tMsg },
+                                    onDeclineTransfer = { tMsg -> onDeclineTransfer(tMsg) }
                                 )
                             }
                         }
@@ -1119,13 +1185,53 @@ fun ChatRoomScreen(
         )
     }
 
-    if (showStickerSheet) {
-        StickerPickerBottomSheet(
-            onSelectSticker = { sticker ->
-                showStickerSheet = false
-                onSendSticker(sticker.id)
+    if (showAttachSheet) {
+        ChatAttachmentBottomSheet(
+            onPickGallery = {
+                galleryPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
             },
-            onDismiss = { showStickerSheet = false }
+            onOpenCamera = { startCameraCapture() },
+            onOpenSplitBill = onOpenCreateSplitBill,
+            onOpenTransferSaldo = onOpenTransferSaldo,
+            onOpenShareMoment = onOpenShareAppData,
+            onOpenMood = { showMoodDialog = true },
+            onStartVoiceNote = { startVoiceNote() },
+            onDismiss = { showAttachSheet = false }
+        )
+    }
+
+    acceptingTransferMsg?.let { tMsg ->
+        AcceptTransferAccountDialog(
+            message = tMsg,
+            accounts = state.finance.accounts,
+            onConfirmAccept = { account ->
+                acceptingTransferMsg = null
+                onAcceptTransfer(tMsg, account)
+            },
+            onDismiss = { acceptingTransferMsg = null }
+        )
+    }
+
+    pendingDeleteCustomSticker?.let { sticker ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteCustomSticker = null },
+            title = { Text("Hapus Stiker Kustom?") },
+            text = { Text("Stiker ini akan dihapus dari koleksi lokalmu.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        customStickers = CustomStickerStore.deleteSticker(context, sticker.id)
+                        pendingDeleteCustomSticker = null
+                        onShowToast("Stiker kustom dihapus.")
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Hapus") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteCustomSticker = null }) { Text("Batal") }
+            }
         )
     }
 
@@ -1208,14 +1314,18 @@ fun ChatRoomScreen(
 
 private fun formatMessagePreviewText(msg: RemoteChatMessage): String = when (msg.messageType) {
     SocialConstants.MSG_STICKER -> {
-        val s = ChatStickerPack.findById(msg.text)
-        if (s != null) "${s.emoji} ${s.label}" else "Stiker"
+        if (CustomStickerStore.isCustomStickerText(msg.text)) "Stiker Kustom"
+        else {
+            val s = ChatStickerPack.findById(msg.text)
+            if (s != null) "${s.emoji} ${s.label}" else "Stiker"
+        }
     }
     SocialConstants.MSG_IMAGE -> msg.text.ifBlank { "Foto" }
     SocialConstants.MSG_VOICE -> "Voice Note (${SocialMediaHelper.formatDurationMmSs(msg.mediaDurationMs ?: 0L)})"
     SocialConstants.MSG_MOOD -> "Mood: ${msg.moodLabel ?: "Hari Ini"}"
     SocialConstants.MSG_SPLIT_BILL -> "Split Bill: ${msg.splitBillTitle ?: msg.text}"
-    SocialConstants.MSG_APP_CARD -> "Kartu: ${msg.cardTitle?.ifBlank { "Data App" } ?: "Data App"}"
+    SocialConstants.MSG_TRANSFER -> "Transfer ${formatRupiah(msg.transferAmount ?: 0L)}"
+    SocialConstants.MSG_APP_CARD -> "Momen: ${msg.cardTitle?.ifBlank { "Kartu Momen" } ?: "Kartu Momen"}"
     else -> msg.text
 }
 
@@ -1327,7 +1437,9 @@ private fun ChatBubbleItem(
     onOpenFullscreenImage: (String, String) -> Unit,
     onTogglePlayVoice: () -> Unit,
     onOpenSplitBills: () -> Unit,
-    onRequestDeleteSplitBill: (RemoteSplitBill) -> Unit
+    onRequestDeleteSplitBill: (RemoteSplitBill) -> Unit,
+    onAcceptTransfer: (RemoteChatMessage) -> Unit = {},
+    onDeclineTransfer: (RemoteChatMessage) -> Unit = {}
 ) {
     val alignment = if (isMine) Alignment.End else Alignment.Start
     val syncedTime = message.createdAt?.toDate()?.time
@@ -1393,26 +1505,41 @@ private fun ChatBubbleItem(
         ) {
             when (message.messageType) {
                 SocialConstants.MSG_STICKER -> {
-                    val sticker = ChatStickerPack.findById(message.text)
+                    val isCustom = CustomStickerStore.isCustomStickerText(message.text) && !message.mediaUrl.isNullOrBlank()
+                    val sticker = if (!isCustom) ChatStickerPack.findById(message.text) else null
                     Column(
                         horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = sticker?.emoji ?: "✨",
-                                fontSize = 72.sp
+                        if (isCustom) {
+                            val imgModel = remember(message.mediaUrl) {
+                                SocialMediaHelper.toCoilImageModel(message.mediaUrl)
+                            }
+                            AsyncImage(
+                                model = imgModel,
+                                contentDescription = "Stiker kustom",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(136.dp)
+                                    .clip(RoundedCornerShape(18.dp))
                             )
-                            Text(
-                                text = sticker?.label ?: message.text.ifBlank { "Stiker" },
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        } else {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = sticker?.emoji ?: "✨",
+                                    fontSize = 72.sp
+                                )
+                                Text(
+                                    text = sticker?.label ?: message.text.ifBlank { "Stiker" },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -1631,6 +1758,38 @@ private fun ChatBubbleItem(
                         }
                     }
                 }
+                SocialConstants.MSG_TRANSFER -> {
+                    Surface(
+                        shape = bubbleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
+                        modifier = Modifier.widthIn(max = 292.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TransferMessageCardContent(
+                                message = message,
+                                isMine = isMine,
+                                onClickAccept = { onAcceptTransfer(message) },
+                                onClickDecline = { onDeclineTransfer(message) }
+                            )
+                            MessageStatusFooter(
+                                timeText = timeText,
+                                isEdited = message.isEdited,
+                                isMine = isMine,
+                                isSynced = syncedTime != null,
+                                isRead = isReadByFriend,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                readTint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.align(Alignment.End)
+                            )
+                        }
+                    }
+                }
                 SocialConstants.MSG_APP_CARD -> {
                     Surface(
                         shape = bubbleShape,
@@ -1658,7 +1817,8 @@ private fun ChatBubbleItem(
                                 title = message.cardTitle.orEmpty().ifBlank { message.text },
                                 subtitle = message.cardSubtitle.orEmpty(),
                                 metricText = message.cardMetric.orEmpty(),
-                                hideAmount = message.cardHideAmount
+                                hideAmount = message.cardHideAmount,
+                                payload = message.cardPayload.orEmpty()
                             )
                             if (message.text.isNotBlank()) {
                                 Text(

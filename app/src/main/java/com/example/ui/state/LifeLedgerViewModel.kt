@@ -54,6 +54,8 @@ import com.example.data.local.entity.TransactionEntity
 import com.example.data.local.entity.TransferPresetEntity
 import com.example.data.local.entity.GamificationEventEntity
 import com.example.data.local.entity.GamificationProfileEntity
+import com.example.data.social.CustomSticker
+import com.example.data.social.CustomStickerStore
 import com.example.data.social.MediaUploadItem
 import com.example.data.social.RemoteChatMessage
 import com.example.data.social.RemoteChatSummary
@@ -166,6 +168,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
     private var friendRequestsObserveJob: Job? = null
     private var splitBillsObserveJob: Job? = null
     private var dailyMomentsObserveJob: Job? = null
+    private var friendTransfersObserveJob: Job? = null
     private var chatSummariesObserveJob: Job? = null
     private var chatMessagesObserveJob: Job? = null
     private var chatReadObserveJob: Job? = null
@@ -1674,6 +1677,8 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         splitBillsObserveJob = null
         dailyMomentsObserveJob?.cancel()
         dailyMomentsObserveJob = null
+        friendTransfersObserveJob?.cancel()
+        friendTransfersObserveJob = null
         chatSummariesObserveJob?.cancel()
         chatSummariesObserveJob = null
         chatMessagesObserveJob?.cancel()
@@ -1892,6 +1897,69 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                 .collect { moments ->
                     _dailyMoments.value = moments
                 }
+        }
+        friendTransfersObserveJob = viewModelScope.launch {
+            chatSplitRepo.observeFriendTransfers(uid)
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                }
+                .collect { transfers ->
+                    val acceptedOutgoing = transfers.filter {
+                        it.senderUid == uid &&
+                            it.status == SocialConstants.TRANSFER_ACCEPTED &&
+                            it.transferId.isNotBlank() &&
+                            it.amount > 0L
+                    }
+                    acceptedOutgoing.forEach { transfer ->
+                        val syncKey = "out_${transfer.transferId}"
+                        if (markTransferRecordedIfAbsent(syncKey)) {
+                            val accId = transfer.senderAccountId
+                                ?.takeIf { id -> uiState.value.finance.accounts.any { it.id == id } }
+                                ?: uiState.value.finance.accounts.firstOrNull()?.id
+                            if (accId != null) {
+                                val noteText = buildString {
+                                    append("Transfer ke ${transfer.receiverName.ifBlank { "Teman" }} diterima")
+                                    if (transfer.note.isNotBlank()) append(" • ${transfer.note}")
+                                }
+                                repo.saveTransaction(
+                                    TransactionEntity(
+                                        type = TransactionType.PENGELUARAN,
+                                        amount = transfer.amount,
+                                        accountId = accId,
+                                        title = "Transfer ke ${transfer.receiverName.ifBlank { "Teman" }}",
+                                        note = noteText,
+                                        occurredAt = transfer.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                                    )
+                                )
+                                WidgetUpdater.refreshAll(container.appContext)
+                                _toastMessage.emit(
+                                    "Transfer ${formatRupiah(transfer.amount)} ke ${transfer.receiverName.ifBlank { "teman" }} diterima & dicatat sebagai pengeluaran."
+                                )
+                            } else {
+                                unmarkTransferRecorded(syncKey)
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun transferSyncPrefs() =
+        container.appContext.getSharedPreferences("lifeledger_transfer_sync", Context.MODE_PRIVATE)
+
+    private fun markTransferRecordedIfAbsent(key: String): Boolean {
+        val prefs = transferSyncPrefs()
+        val current = prefs.getStringSet("recorded_ids", emptySet()).orEmpty().toMutableSet()
+        if (!current.add(key)) return false
+        prefs.edit().putStringSet("recorded_ids", current).apply()
+        return true
+    }
+
+    private fun unmarkTransferRecorded(key: String) {
+        val prefs = transferSyncPrefs()
+        val current = prefs.getStringSet("recorded_ids", emptySet()).orEmpty().toMutableSet()
+        if (current.remove(key)) {
+            prefs.edit().putStringSet("recorded_ids", current).apply()
         }
     }
 
@@ -2233,14 +2301,22 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         val replySnippet = replyTo?.let { msg ->
             when (msg.messageType) {
                 SocialConstants.MSG_STICKER -> {
-                    val s = com.example.data.social.ChatStickerPack.findById(msg.text)
-                    if (s != null) "${s.emoji} ${s.label}" else "Stiker"
+                    if (CustomStickerStore.isCustomStickerText(msg.text)) {
+                        "Stiker"
+                    } else {
+                        val s = com.example.data.social.ChatStickerPack.findById(msg.text)
+                        if (s != null) "${s.emoji} ${s.label}" else "Stiker"
+                    }
                 }
                 SocialConstants.MSG_IMAGE -> msg.text.ifBlank { "📷 Foto" }
                 SocialConstants.MSG_VOICE -> "🎤 Voice Note"
                 SocialConstants.MSG_MOOD -> "Mood: ${msg.moodLabel ?: "Harian"}"
                 SocialConstants.MSG_SPLIT_BILL -> "Split Bill: ${msg.splitBillTitle ?: msg.text}"
-                SocialConstants.MSG_APP_CARD -> msg.cardTitle?.ifBlank { "Kartu Data App" } ?: "Kartu Data App"
+                SocialConstants.MSG_TRANSFER -> {
+                    val amt = msg.transferAmount?.let { formatRupiah(it) }.orEmpty()
+                    if (amt.isNotBlank()) "Transfer $amt" else "Transfer Saldo"
+                }
+                SocialConstants.MSG_APP_CARD -> msg.cardTitle?.ifBlank { "Kartu Momen" } ?: "Kartu Momen"
                 else -> msg.text
             }.take(160)
         }
@@ -2278,7 +2354,7 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         if (uid.isBlank() || moment.authorUid.isBlank() || moment.authorUid == uid) return@launch
         val senderName = _socialState.value.displayName.ifBlank { "Pengguna" }
         val statusPreview = if (moment.statusType == SocialConstants.STATUS_APP_CARD) {
-            val title = moment.cardTitle?.trim().orEmpty().ifBlank { "Kartu Data App" }
+            val title = moment.cardTitle?.trim().orEmpty().ifBlank { "Kartu Momen" }
             val metric = if (!moment.cardHideAmount) moment.cardMetric?.trim().orEmpty() else ""
             if (metric.isNotEmpty()) "$title • $metric" else title
         } else {
@@ -2430,6 +2506,136 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun sendChatCustomSticker(friendUid: String, sticker: CustomSticker) = viewModelScope.launch {
+        val senderName = _socialState.value.displayName.ifBlank { "Pengguna" }
+        chatSplitRepo.sendChatMessage(
+            friendUid = friendUid,
+            senderName = senderName,
+            messageType = SocialConstants.MSG_STICKER,
+            text = CustomStickerStore.toMessageText(sticker.id),
+            mediaUrl = sticker.dataUri
+        ).onFailure { err ->
+            val msg = friendlyFirestoreMessage(err)
+            if (_chatError.value == null) {
+                _toastMessage.emit(msg)
+            } else {
+                _chatError.value = msg
+            }
+        }
+    }
+
+    fun sendFriendTransfer(
+        friend: RemoteFriendEntry,
+        amount: Long,
+        sourceAccount: AccountEntity?,
+        note: String,
+        onSuccess: () -> Unit = {}
+    ) = viewModelScope.launch {
+        val social = _socialState.value
+        if (!social.isSignedIn || social.uid.isBlank()) {
+            _toastMessage.emit("Silakan masuk dengan Google terlebih dahulu di tab Sosial.")
+            return@launch
+        }
+        val senderName = social.displayName.ifBlank { "Pengguna" }
+        chatSplitRepo.sendFriendTransfer(
+            friendUid = friend.friendUid,
+            friendName = friend.displayName.ifBlank { "Teman" },
+            senderName = senderName,
+            amount = amount,
+            note = note,
+            senderAccountId = sourceAccount?.id,
+            senderAccountName = sourceAccount?.name.orEmpty()
+        ).onSuccess {
+            onSuccess()
+            _toastMessage.emit("Transfer ${formatRupiah(amount)} dikirim. Menunggu konfirmasi ${friend.displayName.ifBlank { "teman" }}.")
+        }.onFailure { err ->
+            val msg = err.message?.takeIf { it.isNotBlank() && err !is FirebaseFirestoreException }
+                ?: friendlyFirestoreMessage(err)
+            if (_chatError.value == null) {
+                _toastMessage.emit(msg)
+            } else {
+                _chatError.value = msg
+            }
+        }
+    }
+
+    fun acceptFriendTransfer(
+        message: RemoteChatMessage,
+        targetAccount: AccountEntity?
+    ) = viewModelScope.launch {
+        val social = _socialState.value
+        val uid = social.uid
+        if (!social.isSignedIn || uid.isBlank()) {
+            _toastMessage.emit("Silakan masuk dengan Google terlebih dahulu di tab Sosial.")
+            return@launch
+        }
+        val transferId = message.transferId.orEmpty()
+        val amount = message.transferAmount ?: 0L
+        if (transferId.isBlank() || amount <= 0L) {
+            _toastMessage.emit("Data transfer tidak lengkap.")
+            return@launch
+        }
+        val chatId = SocialConstants.buildChatId(uid, message.senderUid)
+        chatSplitRepo.respondToFriendTransfer(
+            transferId = transferId,
+            chatId = chatId,
+            messageId = message.messageId,
+            accept = true
+        ).onSuccess {
+            val syncKey = "in_$transferId"
+            val accId = targetAccount?.id ?: uiState.value.finance.accounts.firstOrNull()?.id
+            if (accId != null && markTransferRecordedIfAbsent(syncKey)) {
+                val fromName = message.senderName.ifBlank { "Teman" }
+                val noteText = buildString {
+                    append("Transfer diterima dari $fromName")
+                    if (message.text.isNotBlank()) append(" • ${message.text}")
+                }
+                repo.saveTransaction(
+                    TransactionEntity(
+                        type = TransactionType.PEMASUKAN,
+                        amount = amount,
+                        accountId = accId,
+                        title = "Transfer dari $fromName",
+                        note = noteText,
+                        occurredAt = System.currentTimeMillis()
+                    )
+                )
+                WidgetUpdater.refreshAll(container.appContext)
+            }
+            _toastMessage.emit("Saldo ${formatRupiah(amount)} diterima & dicatat sebagai pemasukan!")
+        }.onFailure { err ->
+            val msg = friendlyFirestoreMessage(err)
+            if (_chatError.value == null) {
+                _toastMessage.emit(msg)
+            } else {
+                _chatError.value = msg
+            }
+        }
+    }
+
+    fun declineFriendTransfer(message: RemoteChatMessage) = viewModelScope.launch {
+        val social = _socialState.value
+        val uid = social.uid
+        if (!social.isSignedIn || uid.isBlank()) return@launch
+        val transferId = message.transferId.orEmpty()
+        val chatId = SocialConstants.buildChatId(uid, message.senderUid)
+        chatSplitRepo.respondToFriendTransfer(
+            transferId = transferId,
+            chatId = chatId,
+            messageId = message.messageId,
+            accept = false
+        ).onSuccess {
+            _toastMessage.emit("Transfer ditolak.")
+        }.onFailure { err ->
+            val msg = friendlyFirestoreMessage(err)
+            if (_chatError.value == null) {
+                _toastMessage.emit(msg)
+            } else {
+                _chatError.value = msg
+            }
+        }
+    }
+
     fun sendChatAppCard(
         friendUid: String,
         card: com.example.data.social.ShareableAppCard,
@@ -2452,10 +2658,11 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             cardTitle = card.title.trim(),
             cardSubtitle = card.subtitle.trim(),
             cardMetric = finalMetric,
+            cardPayload = card.payload,
             cardHideAmount = card.hideAmount
         ).onSuccess {
             onSuccess()
-            _toastMessage.emit("Kartu berhasil dikirim ke chat!")
+            _toastMessage.emit("Kartu momen berhasil dikirim ke chat!")
         }.onFailure { err ->
             val msg = friendlyFirestoreMessage(err)
             if (_chatError.value == null) {

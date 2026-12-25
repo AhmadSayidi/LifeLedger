@@ -24,12 +24,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.BubbleChart
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -95,7 +100,7 @@ fun appCardCategoryMeta(category: String): AppCardCategoryMeta {
         )
         SocialConstants.APP_CARD_HABIT -> AppCardCategoryMeta(
             key = SocialConstants.APP_CARD_HABIT,
-            label = "Streak & Habit",
+            label = "Streak & Rutinitas",
             icon = Icons.Outlined.LocalFireDepartment,
             accent = Color(0xFFC2410C),
             container = Color(0xFFFFEDD5)
@@ -114,10 +119,31 @@ fun appCardCategoryMeta(category: String): AppCardCategoryMeta {
             accent = Color(0xFF6D28D9),
             container = Color(0xFFEDE9FE)
         )
+        SocialConstants.APP_CARD_MOOD_BUBBLE -> AppCardCategoryMeta(
+            key = SocialConstants.APP_CARD_MOOD_BUBBLE,
+            label = "Mood Bubble",
+            icon = Icons.Outlined.BubbleChart,
+            accent = Color(0xFF9333EA),
+            container = Color(0xFFF3E8FF)
+        )
+        SocialConstants.APP_CARD_INSIGHTS -> AppCardCategoryMeta(
+            key = SocialConstants.APP_CARD_INSIGHTS,
+            label = "Insights",
+            icon = Icons.Outlined.Insights,
+            accent = Color(0xFF0F766E),
+            container = Color(0xFFCCFBF1)
+        )
+        SocialConstants.APP_CARD_MOOD_CALENDAR -> AppCardCategoryMeta(
+            key = SocialConstants.APP_CARD_MOOD_CALENDAR,
+            label = "Kalender Warna",
+            icon = Icons.Outlined.GridView,
+            accent = Color(0xFFBE185D),
+            container = Color(0xFFFCE7F3)
+        )
         else -> AppCardCategoryMeta(
             key = category,
-            label = "Kartu App",
-            icon = Icons.Outlined.History,
+            label = "Kartu Momen",
+            icon = Icons.Outlined.AutoAwesome,
             accent = scheme.primary,
             container = scheme.primaryContainer
         )
@@ -131,6 +157,7 @@ fun AppCardVisual(
     subtitle: String,
     metricText: String,
     hideAmount: Boolean,
+    payload: String = "",
     isDarkBackdrop: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -230,7 +257,13 @@ fun AppCardVisual(
                 }
             }
 
-            if (subtitle.isNotBlank()) {
+            if (payload.isNotBlank()) {
+                when (category.uppercase()) {
+                    SocialConstants.APP_CARD_MOOD_BUBBLE -> MoodBubbleShareVisual(payload, meta.accent)
+                    SocialConstants.APP_CARD_INSIGHTS -> InsightsSummaryShareVisual(payload, meta.accent, meta.container)
+                    SocialConstants.APP_CARD_MOOD_CALENDAR -> MoodCalendarShareVisual(payload)
+                }
+            } else if (subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -252,6 +285,8 @@ fun ShareAppDataBottomSheet(
     socialState: SocialUiState,
     preselectedFriend: RemoteFriendEntry? = null,
     initialCard: ShareableAppCard? = null,
+    defaultToStatus: Boolean = false,
+    onOpenTransferSaldo: (() -> Unit)? = null,
     onSendToChat: (friendUid: String, card: ShareableAppCard, note: String) -> Unit,
     onPostToStatus: (card: ShareableAppCard, caption: String) -> Unit,
     onDismiss: () -> Unit
@@ -261,9 +296,16 @@ fun ShareAppDataBottomSheet(
         socialState.friends.filter { it.friendUid in socialState.acceptedRequestUids }
     }
 
-    var selectedCategory by remember(initialCard) {
-        mutableStateOf(initialCard?.category ?: SocialConstants.APP_CARD_HABIT)
+    val initialTabCategory = remember(initialCard) {
+        when (initialCard?.category) {
+            SocialConstants.APP_CARD_MOOD_BUBBLE,
+            SocialConstants.APP_CARD_MOOD_CALENDAR,
+            SocialConstants.APP_CARD_INSIGHTS -> SocialConstants.APP_CARD_INSIGHTS
+            null -> SocialConstants.APP_CARD_HABIT
+            else -> initialCard.category
+        }
     }
+    var selectedCategory by remember(initialCard) { mutableStateOf(initialTabCategory) }
     var hideAmount by remember(initialCard) {
         mutableStateOf(
             if (initialCard?.category == SocialConstants.APP_CARD_FINANCE) initialCard.hideAmount
@@ -271,8 +313,11 @@ fun ShareAppDataBottomSheet(
         )
     }
     var rawSelectedCard by remember(initialCard) { mutableStateOf(initialCard) }
-    var destination by remember(preselectedFriend) {
-        mutableStateOf(if (preselectedFriend != null) ShareDestination.CHAT else ShareDestination.STATUS)
+    var destination by remember(preselectedFriend, defaultToStatus) {
+        mutableStateOf(
+            if (defaultToStatus || preselectedFriend == null) ShareDestination.STATUS
+            else ShareDestination.CHAT
+        )
     }
     var targetFriendUid by remember(preselectedFriend, acceptedFriends) {
         mutableStateOf(preselectedFriend?.friendUid ?: acceptedFriends.firstOrNull()?.friendUid.orEmpty())
@@ -320,6 +365,7 @@ fun ShareAppDataBottomSheet(
     val categoryOptions = remember {
         listOf(
             SocialConstants.APP_CARD_HABIT to "Streak",
+            SocialConstants.APP_CARD_INSIGHTS to "Insights",
             SocialConstants.APP_CARD_FINANCE to "Keuangan",
             SocialConstants.APP_CARD_ACTIVITY to "Aktivitas",
             SocialConstants.APP_CARD_JOURNAL to "Jurnal"
@@ -339,16 +385,35 @@ fun ShareAppDataBottomSheet(
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Bagikan Data App",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                )
-                Text(
-                    text = "100% opsional. Tidak ada data yang terkirim sebelum kamu memilih item dan menekan tombol kirim.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Bagikan Momen",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "100% opsional. Pilih kartu yang ingin dibagikan ke Chat atau Status.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             if (!socialState.isSignedIn) {
@@ -418,6 +483,28 @@ fun ShareAppDataBottomSheet(
                 }
             }
 
+            val insightChoices = remember(
+                state.life.moods,
+                state.life.habits,
+                state.life.habitLogs,
+                state.life.schedules,
+                today
+            ) {
+                listOf(
+                    InsightsShareCardBuilder.buildMoodBubbleCard(state.life.moods, allTime = false),
+                    InsightsShareCardBuilder.buildInsightsSummaryCard(
+                        habits = state.life.habits,
+                        habitLogs = state.life.habitLogs,
+                        moods = state.life.moods,
+                        schedules = state.life.schedules,
+                        todayIso = today
+                    ),
+                    InsightsShareCardBuilder.buildMoodCalendarCard(state.life.moods, isYearView = false),
+                    InsightsShareCardBuilder.buildMoodCalendarCard(state.life.moods, isYearView = true),
+                    InsightsShareCardBuilder.buildMoodBubbleCard(state.life.moods, allTime = true)
+                )
+            }
+
             // Scrollable item picker
             LazyColumn(
                 modifier = Modifier
@@ -427,7 +514,64 @@ fun ShareAppDataBottomSheet(
                 contentPadding = PaddingValues(vertical = 2.dp)
             ) {
                 when (selectedCategory) {
+                    SocialConstants.APP_CARD_INSIGHTS -> {
+                        items(insightChoices, key = { "ins_${it.category}_${it.title}" }) { card ->
+                            val isSelected = rawSelectedCard?.category == card.category &&
+                                rawSelectedCard?.title == card.title
+                            ShareCandidateRow(
+                                title = card.title,
+                                subtitle = card.metricText,
+                                selected = isSelected,
+                                onClick = { rawSelectedCard = card }
+                            )
+                        }
+                    }
+
                     SocialConstants.APP_CARD_FINANCE -> {
+                        if (onOpenTransferSaldo != null) {
+                            item(key = "finance_transfer_saldo_shortcut") {
+                                Surface(
+                                    onClick = {
+                                        onDismiss()
+                                        onOpenTransferSaldo()
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color(0xFFCCFBF1),
+                                    border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.35f)),
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("share_finance_transfer_saldo_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.SwapHoriz,
+                                            contentDescription = null,
+                                            tint = Color(0xFF0F766E),
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Transfer Saldo ke Teman",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = Color(0xFF0F766E)
+                                            )
+                                            Text(
+                                                text = "Kirim catatan transfer tersinkron (Pengeluaran / Pemasukan)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFF115E59)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if (recentTransactions.isEmpty()) {
                             item {
                                 ShareEmptyHint("Belum ada transaksi keuangan untuk dibagikan.")
@@ -473,8 +617,8 @@ fun ShareAppDataBottomSheet(
                             val totalHabits = state.life.habits.size
                             val summaryCard = ShareableAppCard(
                                 category = SocialConstants.APP_CARD_HABIT,
-                                title = "Ringkasan Streak & Kebiasaan",
-                                subtitle = "Selesai hari ini: $completedTodayCount/$totalHabits kebiasaan",
+                                title = "Ringkasan Streak & Rutinitas",
+                                subtitle = "Selesai hari ini: $completedTodayCount/$totalHabits rutinitas",
                                 metricText = "$globalStreak hari streak"
                             )
                             val isSelected = rawSelectedCard?.category == SocialConstants.APP_CARD_HABIT &&
@@ -631,7 +775,8 @@ fun ShareAppDataBottomSheet(
                     title = effectiveCard.title,
                     subtitle = effectiveCard.subtitle,
                     metricText = effectiveCard.metricText,
-                    hideAmount = effectiveCard.hideAmount
+                    hideAmount = effectiveCard.hideAmount,
+                    payload = effectiveCard.payload
                 )
             }
 

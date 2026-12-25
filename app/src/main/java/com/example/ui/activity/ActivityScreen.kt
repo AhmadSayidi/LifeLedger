@@ -109,7 +109,7 @@ fun ActivityScreen(
     onShareCard: (ShareableAppCard?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val tabs = listOf("Mood", "Log Aktivitas", "Jadwal", "Kebiasaan")
+    val tabs = listOf("Mood", "Log Aktivitas", "Jadwal", "Rutinitas")
     val today = todayIsoDate()
     val completedTodayHabitIds = state.life.habitLogs
         .filter { it.logDate == today && it.completed }
@@ -133,7 +133,7 @@ fun ActivityScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Mood harian, aktivitas, jadwal & streak kebiasaan",
+                    text = "Mood harian, aktivitas, jadwal & streak rutinitas",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -179,7 +179,7 @@ fun ActivityScreen(
             com.example.ui.components.OnboardingTipBanner(
                 visible = !state.prefs.tooltipActivitySeen,
                 title = "Tips Aktivitas",
-                message = "Mood cukup dicatat 1x sehari (ketuk ulang untuk memperbarui). Di tab Kebiasaan kamu bisa atur alarm & mode libur streak.",
+                message = "Mood cukup dicatat 1x sehari (ketuk ulang untuk memperbarui). Di tab Rutinitas kamu bisa atur alarm, matriks bulanan & mode libur streak.",
                 onDismiss = onDismissTip,
                 testTag = "tooltip_activity",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
@@ -191,7 +191,8 @@ fun ActivityScreen(
                     onAddMoodQuick = onAddMoodQuick,
                     onDeleteMood = onDeleteMood,
                     onOpenGamification = onOpenGamification,
-                    onOpenDailyChest = onOpenDailyChest
+                    onOpenDailyChest = onOpenDailyChest,
+                    onShareCard = onShareCard
                 )
                 1 -> ActivityLogTabContent(state, onDeleteActivity, onShareCard)
                 2 -> ScheduleTabContent(state, onToggleSchedule, onDeleteSchedule, onShareCard)
@@ -219,7 +220,8 @@ private fun MoodTabContent(
     onAddMoodQuick: (Int) -> Unit,
     onDeleteMood: (Long) -> Unit,
     onOpenGamification: () -> Unit,
-    onOpenDailyChest: () -> Unit
+    onOpenDailyChest: () -> Unit,
+    onShareCard: (ShareableAppCard?) -> Unit
 ) {
     val today = todayIsoDate()
     val todayMood = state.life.latestMoodToday
@@ -320,11 +322,20 @@ private fun MoodTabContent(
         }
 
         item {
-            DailyMissionsPreviewCard(
-                missions = dailyMissions,
-                chestOpenedToday = state.gamification.profile.lastChestOpenedDate == today,
-                onOpenChest = onOpenDailyChest,
-                onOpenGamification = onOpenGamification
+            MoodBubbleCard(
+                moods = state.life.moods,
+                onShareCard = { card -> onShareCard(card) }
+            )
+        }
+
+        item {
+            MoodCalendarPixelsCard(
+                moods = state.life.moods,
+                habits = state.life.habits,
+                habitLogs = state.life.habitLogs,
+                activities = state.life.activities,
+                schedules = state.life.schedules,
+                onShareCard = { card -> onShareCard(card) }
             )
         }
 
@@ -332,7 +343,19 @@ private fun MoodTabContent(
             HabitMoodInsightsCard(
                 habits = state.life.habits,
                 habitLogs = state.life.habitLogs,
-                moods = state.life.moods
+                moods = state.life.moods,
+                activities = state.life.activities,
+                schedules = state.life.schedules,
+                onShareCard = { card -> onShareCard(card) }
+            )
+        }
+
+        item {
+            DailyMissionsPreviewCard(
+                missions = dailyMissions,
+                chestOpenedToday = state.gamification.profile.lastChestOpenedDate == today,
+                onOpenChest = onOpenDailyChest,
+                onOpenGamification = onOpenGamification
             )
         }
 
@@ -346,8 +369,22 @@ private fun MoodTabContent(
                 )
             }
         } else {
+            val activeHabitIds = state.life.habits.map { it.id }.toSet()
+            val doneRoutinesByDate = state.life.habitLogs
+                .filter { it.completed && (activeHabitIds.isEmpty() || it.habitId in activeHabitIds) }
+                .groupBy { it.logDate }
+                .mapValues { (_, list) -> list.map { it.habitId }.toSet().size }
+            val activitiesByDate = state.life.activities.groupBy { it.logDate }
+            val schedulesByDate = state.life.schedules.groupBy {
+                MoodVisualPalette.epochMillisToIsoDate(it.startTime)
+            }
+
             items(state.life.moods, key = { "mood_${it.id}" }) { mood ->
                 val (emoji, label) = moodEmojiAndLabel(mood.moodLevel)
+                val routineCount = doneRoutinesByDate[mood.logDate] ?: 0
+                val actCount = activitiesByDate[mood.logDate].orEmpty().size
+                val schCount = schedulesByDate[mood.logDate].orEmpty().size
+
                 LedgerCard(contentPadding = PaddingValues(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(emoji, style = MaterialTheme.typography.headlineSmall)
@@ -366,6 +403,32 @@ private fun MoodTabContent(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (routineCount > 0 || actCount > 0 || schCount > 0) {
+                                Spacer(Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (routineCount > 0) {
+                                        StatusPill(
+                                            text = "$routineCount rutinitas",
+                                            textColor = MaterialTheme.colorScheme.primary,
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer
+                                        )
+                                    }
+                                    if (actCount > 0) {
+                                        StatusPill(
+                                            text = "$actCount aktivitas",
+                                            textColor = LocalSemanticColors.current.business,
+                                            containerColor = LocalSemanticColors.current.businessContainer
+                                        )
+                                    }
+                                    if (schCount > 0) {
+                                        StatusPill(
+                                            text = "$schCount jadwal",
+                                            textColor = LocalSemanticColors.current.transfer,
+                                            containerColor = LocalSemanticColors.current.transferContainer
+                                        )
+                                    }
+                                }
+                            }
                         }
                         IconButton(onClick = { onDeleteMood(mood.id) }) {
                             Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus mood", modifier = Modifier.size(18.dp))
@@ -625,8 +688,8 @@ private fun HabitTabContent(
                                 onShareCard(
                                     ShareableAppCard(
                                         category = SocialConstants.APP_CARD_HABIT,
-                                        title = "Ringkasan Streak & Kebiasaan",
-                                        subtitle = "Selesai hari ini: $doneCount/$totalHabits kebiasaan",
+                                        title = "Ringkasan Streak & Rutinitas",
+                                        subtitle = "Selesai hari ini: $doneCount/$totalHabits rutinitas",
                                         metricText = "$totalStreak hari streak"
                                     )
                                 )
@@ -672,11 +735,22 @@ private fun HabitTabContent(
             }
         }
 
+        // Bullet-journal monthly matrix grid
+        item {
+            RoutineMonthlyMatrixCard(
+                habits = state.life.habits,
+                logs = state.life.habitLogs
+            )
+        }
+
         item {
             HabitMoodInsightsCard(
                 habits = state.life.habits,
                 habitLogs = state.life.habitLogs,
-                moods = state.life.moods
+                moods = state.life.moods,
+                activities = state.life.activities,
+                schedules = state.life.schedules,
+                onShareCard = { card -> onShareCard(card) }
             )
         }
 
@@ -692,13 +766,13 @@ private fun HabitTabContent(
             )
         }
 
-        item { SectionHeader(title = "Daftar Kebiasaan (${state.life.habits.size})") }
+        item { SectionHeader(title = "Daftar Rutinitas (${state.life.habits.size})") }
         if (state.life.habits.isEmpty()) {
             item {
                 EmptyStateCard(
                     icon = Icons.Outlined.Repeat,
-                    title = "Belum ada kebiasaan",
-                    subtitle = "Mulai kebiasaan kecil untuk membangun streak positif."
+                    title = "Belum ada rutinitas",
+                    subtitle = "Mulai rutinitas kecil untuk membangun streak positif."
                 )
             }
         } else {
@@ -760,7 +834,7 @@ private fun HabitTabContent(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Add,
-                                contentDescription = if (targetReached) "Target tercapai" else "Tambah progres kebiasaan",
+                                contentDescription = if (targetReached) "Target tercapai" else "Tambah progres rutinitas",
                                 tint = if (targetReached) MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                                 else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
@@ -841,16 +915,16 @@ private fun HabitTabContent(
                                 },
                                 modifier = Modifier.testTag("habit_share_${habit.id}")
                             ) {
-                                Icon(Icons.Outlined.Share, contentDescription = "Bagikan kebiasaan", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Share, contentDescription = "Bagikan rutinitas", modifier = Modifier.size(18.dp))
                             }
                             IconButton(
                                 onClick = { editingTargetHabit = habit },
                                 modifier = Modifier.testTag("habit_edit_${habit.id}")
                             ) {
-                                Icon(Icons.Outlined.Edit, contentDescription = "Edit kebiasaan", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Edit, contentDescription = "Edit rutinitas", modifier = Modifier.size(18.dp))
                             }
                             IconButton(onClick = { onDeleteHabit(habit.id) }) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus kebiasaan", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus rutinitas", modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -927,7 +1001,7 @@ private fun HabitTabContent(
                             ) {
                                 Icon(
                                     imageVector = if (habit.alarmEnabled) Icons.Outlined.NotificationsActive else Icons.Outlined.AlarmOff,
-                                    contentDescription = "Pengaturan alarm kebiasaan",
+                                    contentDescription = "Pengaturan alarm rutinitas",
                                     tint = if (habit.alarmEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -935,7 +1009,7 @@ private fun HabitTabContent(
                                     text = if (habit.alarmEnabled && !habit.reminderTime.isNullOrBlank()) {
                                         "Alarm ${habit.reminderTime} • $repeatLabel"
                                     } else {
-                                        "Atur Alarm Kebiasaan"
+                                        "Atur Alarm Rutinitas"
                                     },
                                     style = MaterialTheme.typography.labelLarge,
                                     color = if (habit.alarmEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
