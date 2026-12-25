@@ -74,12 +74,23 @@ class AppUpdateChecker(
             if (discoveredSlug != null) {
                 val githubResult = fetchGitHubLatestRelease(discoveredSlug)
                 if (githubResult != null) {
+                    val sameAsFirestore = firestoreInfo != null &&
+                        compareVersionNames(githubResult.latestVersionName, firestoreInfo.latestVersionName) == 0
                     val merged = githubResult.copy(
                         isForceUpdate = firestoreInfo?.isForceUpdate ?: false,
-                        latestVersionCode = if (githubResult.latestVersionCode > 0) githubResult.latestVersionCode
-                        else (firestoreInfo?.latestVersionCode ?: 0)
+                        latestVersionCode = when {
+                            sameAsFirestore && firestoreInfo.latestVersionCode > 0 ->
+                                firestoreInfo.latestVersionCode
+                            githubResult.latestVersionCode > 0 -> githubResult.latestVersionCode
+                            else -> firestoreInfo?.latestVersionCode ?: 0
+                        }
                     )
-                    return Result.success(if (merged.isNewerThanCurrent) merged else null)
+                    // Prefer Firestore semver config if GitHub still points to a legacy non-semver tag
+                    val githubIsSemver = parseSemverParts(githubResult.latestVersionName) != null
+                    val firestoreIsSemver = firestoreInfo != null &&
+                        parseSemverParts(firestoreInfo.latestVersionName) != null
+                    val chosen = if (!githubIsSemver && firestoreIsSemver) firestoreInfo else merged
+                    return Result.success(if (chosen.isNewerThanCurrent) chosen else null)
                 }
             }
 
@@ -104,9 +115,8 @@ class AppUpdateChecker(
             if (!snapshot.exists()) return null
 
             val latestCode = (snapshot.get("latestVersionCode") as? Number)?.toInt() ?: 0
-            val latestName = snapshot.getString("latestVersionName").orEmpty()
-                .removePrefix("v")
-                .removePrefix("V")
+            val rawLatestName = snapshot.getString("latestVersionName").orEmpty()
+            val latestName = normalizeVersionName(rawLatestName)
                 .ifBlank { latestCode.toString() }
             val url = snapshot.getString("apkDownloadUrl").orEmpty().trim()
             val notes = snapshot.getString("releaseNotes").orEmpty().trim()
@@ -144,10 +154,7 @@ class AppUpdateChecker(
                 val rawTag = json.optString("tag_name").trim()
                 if (rawTag.isBlank()) return@use null
 
-                val cleanVersion = rawTag
-                    .removePrefix("v")
-                    .removePrefix("V")
-                    .trim()
+                val cleanVersion = normalizeVersionName(rawTag)
                 val releaseNotes = json.optString("body").trim()
                 val htmlUrl = json.optString("html_url").trim()
 
@@ -167,7 +174,8 @@ class AppUpdateChecker(
                 val finalUrl = apkUrl.ifBlank { htmlUrl }
                 if (finalUrl.isBlank()) return@use null
 
-                val numericCode = extractTrailingBuildCode(rawTag)
+                // Only derive a fallback build code for non-semver tags so "v1.4" never yields versionCode=4.
+                val numericCode = if (parseSemverParts(cleanVersion) != null) 0 else extractTrailingBuildCode(rawTag)
                 AppUpdateInfo(
                     latestVersionCode = numericCode,
                     latestVersionName = cleanVersion.ifBlank { rawTag },
@@ -198,14 +206,31 @@ class AppUpdateChecker(
         }
 
         /**
-         * Compares two semver-like version strings (e.g., "1.4.0" vs "1.3").
+         * Normalizes version strings like " v1.4 ", "V1.4.0", or "1.4" into "1.4" / "1.4.0".
+         */
+        fun normalizeVersionName(raw: String): String {
+            var value = raw.trim()
+            while (value.startsWith("v", ignoreCase = true) &&
+                value.length > 1 && value[1].isDigit()
+            ) {
+                value = value.substring(1).trimStart()
+            }
+            return value
+        }
+
+        private fun parseSemverParts(raw: String): List<Int>? {
+            val normalized = normalizeVersionName(raw)
+            val match = SEMVER_REGEX.matchEntire(normalized) ?: return null
+            return match.groupValues[1].split(".").map { it.toIntOrNull() ?: return null }
+        }
+
+        /**
+         * Compares two semver-like version strings (e.g., "v1.4" vs "1.3", "1.4.0" vs "1.4").
          * Returns null when either value is not a numeric version string (e.g., "debug-apk-build-12-1").
          */
         fun compareVersionNames(remote: String, current: String): Int? {
-            val remoteMatch = SEMVER_REGEX.matchEntire(remote.trim()) ?: return null
-            val currentMatch = SEMVER_REGEX.matchEntire(current.trim()) ?: return null
-            val remoteParts = remoteMatch.groupValues[1].split(".").map { it.toIntOrNull() ?: return null }
-            val currentParts = currentMatch.groupValues[1].split(".").map { it.toIntOrNull() ?: return null }
+            val remoteParts = parseSemverParts(remote) ?: return null
+            val currentParts = parseSemverParts(current) ?: return null
             val maxLen = maxOf(remoteParts.size, currentParts.size)
             for (i in 0 until maxLen) {
                 val r = remoteParts.getOrElse(i) { 0 }

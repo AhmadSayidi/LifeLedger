@@ -91,15 +91,42 @@ jobs:
         run: |
           set -euo pipefail
 
-          TAG="debug-apk-build-${{ github.run_number }}-${{ github.run_attempt }}"
+          GRADLE_FILE=""
+          if [ -f "app/build.gradle.kts" ]; then
+            GRADLE_FILE="app/build.gradle.kts"
+          elif [ -f "app/build.gradle" ]; then
+            GRADLE_FILE="app/build.gradle"
+          else
+            echo "::error::Neither app/build.gradle.kts nor app/build.gradle found."
+            exit 1
+          fi
+
+          RAW_VERSION_NAME=$(sed -nE "s/.*versionName[[:space:]]*=?[[:space:]]*['\"]([^'\"]+)['\"].*/\1/p" "$GRADLE_FILE" | head -n1 | tr -d '\r')
+          VERSION_CODE=$(sed -nE 's/.*versionCode[[:space:]]*=?[[:space:]]*([0-9]+).*/\1/p' "$GRADLE_FILE" | head -n1 | tr -d '\r')
+
+          VERSION_NAME="${RAW_VERSION_NAME#v}"
+          VERSION_NAME="${VERSION_NAME#V}"
+          VERSION_NAME="$(echo "$VERSION_NAME" | xargs)"
+
+          if [ -z "$VERSION_NAME" ]; then
+            echo "::error::Failed to read versionName from $GRADLE_FILE"
+            exit 1
+          fi
+          if [ -z "$VERSION_CODE" ]; then
+            VERSION_CODE="${{ github.run_number }}"
+          fi
+
+          TAG="v${VERSION_NAME}"
+          TITLE="${APP_NAME} ${TAG}"
           APK_PATH="${{ steps.validate.outputs.apk_path }}"
           APK_BYTES="${{ steps.validate.outputs.apk_bytes }}"
           APK_HUMAN="${{ steps.validate.outputs.apk_human }}"
           APK_SHA256="${{ steps.validate.outputs.apk_sha256 }}"
           NOTES=$(cat <<EOF
-          Pre-built Android Debug APK for **${APP_NAME}** (\`${APPLICATION_ID}\`).
+          Pre-built Android Debug APK for **${APP_NAME} ${TAG}** (versionCode \`${VERSION_CODE}\`, \`${APPLICATION_ID}\`).
 
           - Build environment: Google AI Studio Android Native Environment
+          - Version: \`${TAG}\` (code \`${VERSION_CODE}\`)
           - Artifact: \`app-debug.apk\` (debug build for testing on compatible Android devices)
           - Size: ${APK_HUMAN} (${APK_BYTES} bytes)
           - SHA-256: \`${APK_SHA256}\`
@@ -108,15 +135,26 @@ jobs:
           EOF
           )
 
-          gh release create "$TAG" "$APK_PATH" \
-            --title "${APP_NAME} Debug APK (${TAG})" \
-            --notes "$NOTES" \
-            --latest
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; updating APK asset and metadata..."
+            gh release upload "$TAG" "$APK_PATH" --clobber
+            gh release edit "$TAG" \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --latest
+          else
+            gh release create "$TAG" "$APK_PATH" \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --latest
+          fi
 
           RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/${TAG}"
           DIRECT_URL="https://github.com/${{ github.repository }}/releases/latest/download/app-debug.apk"
 
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "release_url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
           echo "direct_url=$DIRECT_URL" >> "$GITHUB_OUTPUT"
 
@@ -126,6 +164,8 @@ jobs:
           FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           DIRECT_URL: ${{ steps.release.outputs.direct_url }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          VERSION_NAME: ${{ steps.release.outputs.version_name }}
+          VERSION_CODE: ${{ steps.release.outputs.version_code }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           npm install --no-save firebase-admin
@@ -151,19 +191,21 @@ jobs:
 
             const db = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
 
-            let latestVersionCode = parseInt(process.env.RUN_NUMBER, 10) || 1;
-            let latestVersionName = "1.0." + latestVersionCode;
+            let latestVersionCode = parseInt(process.env.VERSION_CODE || process.env.RUN_NUMBER, 10) || 1;
+            let latestVersionName = (process.env.VERSION_NAME || "").replace(/^[vV]/, "").trim();
 
-            const gradlePath = fs.existsSync("app/build.gradle.kts")
-              ? "app/build.gradle.kts"
-              : (fs.existsSync("app/build.gradle") ? "app/build.gradle" : null);
+            if (!latestVersionName) {
+              const gradlePath = fs.existsSync("app/build.gradle.kts")
+                ? "app/build.gradle.kts"
+                : (fs.existsSync("app/build.gradle") ? "app/build.gradle" : null);
 
-            if (gradlePath) {
-              const gradle = fs.readFileSync(gradlePath, "utf8");
-              const codeMatch = gradle.match(/versionCode\s*=?\s*(\d+)/);
-              const nameMatch = gradle.match(/versionName\s*=?\s*"([^"]+)"/);
-              if (codeMatch) latestVersionCode = parseInt(codeMatch[1], 10);
-              if (nameMatch) latestVersionName = nameMatch[1];
+              if (gradlePath) {
+                const gradle = fs.readFileSync(gradlePath, "utf8");
+                const codeMatch = gradle.match(/versionCode\s*=?\s*(\d+)/);
+                const nameMatch = gradle.match(/versionName\s*=?\s*["\x27]([^"\x27]+)["\x27]/);
+                if (codeMatch) latestVersionCode = parseInt(codeMatch[1], 10);
+                if (nameMatch) latestVersionName = nameMatch[1].replace(/^[vV]/, "").trim();
+              }
             }
 
             db.collection("app_config").doc("latest").set({
@@ -171,7 +213,7 @@ jobs:
               latestVersionName,
               apkDownloadUrl: process.env.DIRECT_URL,
               releaseTag: process.env.RELEASE_TAG,
-              releaseNotes: `Pembaruan terbaru LifeLedger (${process.env.RELEASE_TAG}).`,
+              releaseNotes: `Pembaruan terbaru LifeLedger v${latestVersionName}.`,
               isForceUpdate: false,
               updatedAt: FieldValue.serverTimestamp()
             }, { merge: true }).then(() => {
