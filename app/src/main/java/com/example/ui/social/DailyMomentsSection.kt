@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -48,6 +50,9 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -162,6 +167,7 @@ fun DailyMomentsSection(
     onOpenShareMomentForStatus: () -> Unit = {},
     onToggleReaction: (RemoteDailyMoment, String) -> Unit,
     onReplyToStory: (RemoteDailyMoment, String) -> Unit = { _, _ -> },
+    onMarkMomentViewed: (RemoteDailyMoment) -> Unit = {},
     onDeleteMoment: (RemoteDailyMoment) -> Unit,
     onShowToast: (String) -> Unit,
     openCreateTrigger: Int = 0
@@ -515,7 +521,10 @@ fun DailyMomentsSection(
                 groups = orderedGroups,
                 initialGroupIndex = startGroupIdx.coerceIn(0, orderedGroups.lastIndex),
                 currentUid = currentUid,
-                onMarkSeen = { markStorySeen(it) },
+                onMarkSeen = { m ->
+                    markStorySeen(m)
+                    onMarkMomentViewed(m)
+                },
                 onToggleReaction = onToggleReaction,
                 onReplyToStory = onReplyToStory,
                 onAddOrReplaceStory = {
@@ -694,70 +703,14 @@ private fun StoryViewerDialog(
     onDismiss: () -> Unit
 ) {
     val focusManager = LocalFocusManager.current
-    var groupIndex by remember { mutableIntStateOf(initialGroupIndex) }
-    val safeGroupIdx = groupIndex.coerceIn(0, groups.lastIndex)
-    val group = groups[safeGroupIdx]
-    val stories = group.stories
-
-    var storyIndex by remember(safeGroupIdx, group.authorUid) {
-        mutableIntStateOf(0)
-    }
-    val safeStoryIdx = storyIndex.coerceIn(0, stories.lastIndex)
-    val story = stories[safeStoryIdx]
-    val isMine = story.authorUid == currentUid
-
-    var replyDraft by remember(story.momentId) { mutableStateOf("") }
-    var isReplyFocused by remember { mutableStateOf(false) }
-    var showReactionBar by remember(story.momentId) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(
+        initialPage = initialGroupIndex.coerceIn(0, groups.lastIndex),
+        pageCount = { groups.size }
+    )
     var showEmojiPickerSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    val progressAnim = remember(safeGroupIdx, safeStoryIdx, story.momentId) { Animatable(0f) }
-    val isPaused = showEmojiPickerSheet || showDeleteConfirm || showReactionBar || isReplyFocused || replyDraft.isNotBlank()
-
-    fun goNext() {
-        if (safeStoryIdx < stories.lastIndex) {
-            storyIndex = safeStoryIdx + 1
-        } else if (safeGroupIdx < groups.lastIndex) {
-            groupIndex = safeGroupIdx + 1
-            storyIndex = 0
-        } else {
-            onDismiss()
-        }
-    }
-
-    fun goPrev() {
-        if (safeStoryIdx > 0) {
-            storyIndex = safeStoryIdx - 1
-        } else if (safeGroupIdx > 0) {
-            val prevGroupIdx = safeGroupIdx - 1
-            groupIndex = prevGroupIdx
-            storyIndex = groups[prevGroupIdx].stories.lastIndex
-        }
-    }
-
-    LaunchedEffect(story.momentId, story.createdAt) {
-        onMarkSeen(story)
-    }
-
-    LaunchedEffect(safeGroupIdx, safeStoryIdx, story.momentId, isPaused) {
-        if (!isPaused) {
-            val remainingFraction = (1f - progressAnim.value).coerceIn(0f, 1f)
-            val remainingMs = (STORY_AUTO_ADVANCE_MS * remainingFraction).toInt().coerceAtLeast(100)
-            progressAnim.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = remainingMs, easing = LinearEasing)
-            )
-            goNext()
-        }
-    }
-
-    val createdMs = story.createdAt?.toDate()?.time
-    val timeText = buildString {
-        if (stories.size > 1) append("${safeStoryIdx + 1}/${stories.size} • ")
-        append(formatStoryRelativeTime(createdMs))
-        append(" • ")
-        append(formatStoryRemainingLabel(createdMs))
-    }
+    var activeStoryForOverlay by remember { mutableStateOf<RemoteDailyMoment?>(null) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -766,332 +719,438 @@ private fun StoryViewerDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        Box(
+        HorizontalPager(
+            state = pagerState,
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    if (story.statusType == SocialConstants.STATUS_APP_CARD) {
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFF2B1B4E), Color(0xFF150E24), Color(0xFF0E0A14))
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFF0E0A14), Color(0xFF0E0A14))
-                        )
-                    }
-                )
-        ) {
-            if (story.statusType == SocialConstants.STATUS_APP_CARD) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    AppCardVisual(
-                        category = story.cardCategory.orEmpty(),
-                        title = story.cardTitle.orEmpty().ifBlank { "Kartu LifeLedger" },
-                        subtitle = story.cardSubtitle.orEmpty(),
-                        metricText = story.cardMetric.orEmpty(),
-                        hideAmount = story.cardHideAmount,
-                        payload = story.cardPayload.orEmpty(),
-                        isDarkBackdrop = true
+                .background(Color(0xFF0E0A14))
+                .testTag("story_viewer_pager")
+        ) { pageIdx ->
+            val group = groups[pageIdx.coerceIn(0, groups.lastIndex)]
+            val stories = group.stories
+            val isCurrentPage = pagerState.currentPage == pageIdx
+
+            var storyIndex by remember(group.authorUid) { mutableIntStateOf(0) }
+            val safeStoryIdx = storyIndex.coerceIn(0, stories.lastIndex)
+            val story = stories[safeStoryIdx]
+            val isMine = story.authorUid == currentUid
+
+            var replyDraft by remember(story.momentId) { mutableStateOf("") }
+            var isReplyFocused by remember { mutableStateOf(false) }
+            var showReactionBar by remember(story.momentId) { mutableStateOf(false) }
+            val progressAnim = remember(pageIdx, safeStoryIdx, story.momentId) { Animatable(0f) }
+            val isPaused = !isCurrentPage ||
+                pagerState.isScrollInProgress ||
+                showEmojiPickerSheet ||
+                showDeleteConfirm ||
+                showReactionBar ||
+                isReplyFocused ||
+                replyDraft.isNotBlank()
+
+            fun goNext() {
+                if (safeStoryIdx < stories.lastIndex) {
+                    storyIndex = safeStoryIdx + 1
+                } else if (pageIdx < groups.lastIndex) {
+                    scope.launch { pagerState.animateScrollToPage(pageIdx + 1) }
+                } else {
+                    onDismiss()
+                }
+            }
+
+            fun goPrev() {
+                if (safeStoryIdx > 0) {
+                    storyIndex = safeStoryIdx - 1
+                } else if (pageIdx > 0) {
+                    scope.launch { pagerState.animateScrollToPage(pageIdx - 1) }
+                }
+            }
+
+            LaunchedEffect(isCurrentPage, story.momentId, story.createdAt) {
+                if (isCurrentPage) {
+                    onMarkSeen(story)
+                }
+            }
+
+            LaunchedEffect(isCurrentPage, safeStoryIdx, story.momentId, isPaused) {
+                if (isCurrentPage && !isPaused) {
+                    val remainingFraction = (1f - progressAnim.value).coerceIn(0f, 1f)
+                    val remainingMs = (STORY_AUTO_ADVANCE_MS * remainingFraction).toInt().coerceAtLeast(100)
+                    progressAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = remainingMs, easing = LinearEasing)
                     )
+                    goNext()
                 }
-            } else {
-                // Story photo
-                val imageModel = remember(story.imageUrl) {
-                    SocialMediaHelper.toCoilImageModel(story.imageUrl)
-                }
-                AsyncImage(
-                    model = imageModel,
-                    contentDescription = story.caption.ifBlank { "Status ${story.authorName}" },
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
             }
 
-            // Tap zones for previous / next story
-            Row(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .weight(0.32f)
-                        .fillMaxHeight()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { goPrev() }
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(0.68f)
-                        .fillMaxHeight()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { goNext() }
-                )
+            val createdMs = story.createdAt?.toDate()?.time
+            val timeText = buildString {
+                if (stories.size > 1) append("${safeStoryIdx + 1}/${stories.size} • ")
+                append(formatStoryRelativeTime(createdMs))
+                append(" • ")
+                append(formatStoryRemainingLabel(createdMs))
+            }
+            val viewCount = remember(story.viewedByUids, story.authorUid) {
+                story.viewedByUids.count { it.isNotBlank() && it != story.authorUid }
             }
 
-            // Top gradient scrim + segmented progress matching current author's story count
-            Column(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)
-                        )
-                    )
-                    .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .align(Alignment.TopCenter),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    stories.forEachIndexed { idx, _ ->
-                        val barProgress = when {
-                            idx < safeStoryIdx -> 1f
-                            idx == safeStoryIdx -> progressAnim.value
-                            else -> 0f
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.White.copy(alpha = 0.32f))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(barProgress.coerceIn(0f, 1f))
-                                    .background(Color.White)
+                        if (story.statusType == SocialConstants.STATUS_APP_CARD) {
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xFF2B1B4E), Color(0xFF150E24), Color(0xFF0E0A14))
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xFF0E0A14), Color(0xFF0E0A14))
                             )
                         }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("story_viewer_close_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Tutup status",
-                            tint = Color.White
-                        )
-                    }
+                    )
+            ) {
+                if (story.statusType == SocialConstants.STATUS_APP_CARD) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = (story.authorName.firstOrNull() ?: 'S').uppercase(),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onPrimary
+                        AppCardVisual(
+                            category = story.cardCategory.orEmpty(),
+                            title = story.cardTitle.orEmpty().ifBlank { "Kartu LifeLedger" },
+                            subtitle = story.cardSubtitle.orEmpty(),
+                            metricText = story.cardMetric.orEmpty(),
+                            hideAmount = story.cardHideAmount,
+                            payload = story.cardPayload.orEmpty(),
+                            isDarkBackdrop = true
                         )
                     }
-                    Spacer(Modifier.width(4.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isMine) "Status Saya" else story.authorName,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = timeText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.85f),
-                            maxLines = 1
-                        )
-                    }
-                    if (isMine) {
-                        IconButton(
-                            onClick = onAddOrReplaceStory,
-                            modifier = Modifier.testTag("story_replace_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Add,
-                                contentDescription = "Tambah status baru",
-                                tint = Color.White
-                            )
-                        }
-                        IconButton(
-                            onClick = { showDeleteConfirm = true },
-                            modifier = Modifier.testTag("story_delete_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = "Hapus status",
-                                tint = Color.White
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Bottom gradient scrim + caption + inline WhatsApp reply bar
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
-                        )
-                    )
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = 14.dp, vertical = 14.dp)
-                    .align(Alignment.BottomCenter),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (story.caption.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color.Black.copy(alpha = 0.45f)
-                    ) {
-                        Text(
-                            text = story.caption,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
-                        )
-                    }
-                }
-
-                if (story.reactions.isNotEmpty()) {
-                    ReactionChipsRow(
-                        reactions = story.reactions,
-                        currentUid = currentUid,
-                        onToggleEmoji = { emoji -> onToggleReaction(story, emoji) }
-                    )
-                }
-
-                if (isMine) {
-                    QuickReactionBar(
-                        visible = true,
-                        selectedEmoji = story.reactions[currentUid],
-                        onSelectEmoji = { emoji -> onToggleReaction(story, emoji) },
-                        onExpandEmojiPicker = { showEmojiPickerSheet = true }
-                    )
                 } else {
-                    if (showReactionBar) {
-                        QuickReactionBar(
-                            visible = true,
-                            selectedEmoji = story.reactions[currentUid],
-                            onSelectEmoji = { emoji ->
-                                onToggleReaction(story, emoji)
-                                showReactionBar = false
-                            },
-                            onExpandEmojiPicker = {
-                                showReactionBar = false
-                                showEmojiPickerSheet = true
-                            }
-                        )
+                    val imageModel = remember(story.imageUrl) {
+                        SocialMediaHelper.toCoilImageModel(story.imageUrl)
                     }
+                    AsyncImage(
+                        model = imageModel,
+                        contentDescription = story.caption.ifBlank { "Status ${story.authorName}" },
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
 
-                    fun submitStoryReply() {
-                        val trimmed = replyDraft.trim()
-                        if (trimmed.isNotEmpty()) {
-                            onReplyToStory(story, trimmed)
-                            replyDraft = ""
-                            focusManager.clearFocus()
+                // Tap zones for previous / next story within group (horizontal drag still swipes pager!)
+                Row(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(0.32f)
+                            .fillMaxHeight()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { goPrev() }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(0.68f)
+                            .fillMaxHeight()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { goNext() }
+                    )
+                }
+
+                // Top gradient scrim + segmented progress matching current author's story count
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)
+                            )
+                        )
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .align(Alignment.TopCenter),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        stories.forEachIndexed { idx, _ ->
+                            val barProgress = when {
+                                idx < safeStoryIdx -> 1f
+                                idx == safeStoryIdx -> progressAnim.value
+                                else -> 0f
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.32f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(barProgress.coerceIn(0f, 1f))
+                                        .background(Color.White)
+                                )
+                            }
                         }
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("story_viewer_close_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "Tutup status",
+                                tint = Color.White
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = (story.authorName.firstOrNull() ?: 'S').uppercase(),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isMine) "Status Saya" else story.authorName,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = timeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.85f),
+                                maxLines = 1
+                            )
+                        }
+                        if (isMine) {
+                            IconButton(
+                                onClick = onAddOrReplaceStory,
+                                modifier = Modifier.testTag("story_replace_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Add,
+                                    contentDescription = "Tambah status baru",
+                                    tint = Color.White
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    activeStoryForOverlay = story
+                                    showDeleteConfirm = true
+                                },
+                                modifier = Modifier.testTag("story_delete_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Hapus status",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Bottom gradient scrim + caption + view count (own) / reply bar (friend)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                            )
+                        )
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = 14.dp, vertical = 14.dp)
+                        .align(Alignment.BottomCenter),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (story.caption.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.Black.copy(alpha = 0.45f)
+                        ) {
+                            Text(
+                                text = story.caption,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+
+                    if (story.reactions.isNotEmpty()) {
+                        ReactionChipsRow(
+                            reactions = story.reactions,
+                            currentUid = currentUid,
+                            onToggleEmoji = { emoji -> onToggleReaction(story, emoji) }
+                        )
+                    }
+
+                    if (isMine) {
+                        QuickReactionBar(
+                            visible = true,
+                            selectedEmoji = story.reactions[currentUid],
+                            onSelectEmoji = { emoji -> onToggleReaction(story, emoji) },
+                            onExpandEmojiPicker = {
+                                activeStoryForOverlay = story
+                                showEmojiPickerSheet = true
+                            }
+                        )
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = Color.White.copy(alpha = 0.18f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
-                            modifier = Modifier.weight(1f)
+                            color = Color.White.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                            modifier = Modifier.testTag("story_view_count_pill")
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(vertical = 10.dp),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    if (replyDraft.isEmpty()) {
-                                        Text(
-                                            text = "Balas...",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = Color.White.copy(alpha = 0.78f)
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = replyDraft,
-                                        onValueChange = { replyDraft = it.take(300) },
-                                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
-                                        cursorBrush = SolidColor(Color.White),
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(
-                                            capitalization = KeyboardCapitalization.Sentences,
-                                            imeAction = ImeAction.Send
-                                        ),
-                                        keyboardActions = KeyboardActions(
-                                            onSend = { submitStoryReply() }
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .onFocusChanged { isReplyFocused = it.isFocused }
-                                            .testTag("story_reply_input")
-                                    )
+                                Icon(
+                                    imageVector = Icons.Outlined.Visibility,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "${viewCount}x dilihat",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    } else {
+                        if (showReactionBar) {
+                            QuickReactionBar(
+                                visible = true,
+                                selectedEmoji = story.reactions[currentUid],
+                                onSelectEmoji = { emoji ->
+                                    onToggleReaction(story, emoji)
+                                    showReactionBar = false
+                                },
+                                onExpandEmojiPicker = {
+                                    showReactionBar = false
+                                    activeStoryForOverlay = story
+                                    showEmojiPickerSheet = true
                                 }
-                                IconButton(
-                                    onClick = { showReactionBar = !showReactionBar },
-                                    modifier = Modifier.testTag("story_reaction_toggle_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.AddReaction,
-                                        contentDescription = "Beri reaksi cepat",
-                                        tint = Color.White
-                                    )
-                                }
+                            )
+                        }
+
+                        fun submitStoryReply() {
+                            val trimmed = replyDraft.trim()
+                            if (trimmed.isNotEmpty()) {
+                                onReplyToStory(story, trimmed)
+                                replyDraft = ""
+                                focusManager.clearFocus()
                             }
                         }
 
-                        if (replyDraft.trim().isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Surface(
-                                onClick = { submitStoryReply() },
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("story_reply_send_btn")
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.White.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.Send,
-                                        contentDescription = "Kirim balasan status",
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(21.dp)
-                                    )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(vertical = 10.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (replyDraft.isEmpty()) {
+                                            Text(
+                                                text = "Balas...",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = Color.White.copy(alpha = 0.78f)
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = replyDraft,
+                                            onValueChange = { replyDraft = it.take(300) },
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                                            cursorBrush = SolidColor(Color.White),
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(
+                                                capitalization = KeyboardCapitalization.Sentences,
+                                                imeAction = ImeAction.Send
+                                            ),
+                                            keyboardActions = KeyboardActions(
+                                                onSend = { submitStoryReply() }
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .onFocusChanged { isReplyFocused = it.isFocused }
+                                                .testTag("story_reply_input")
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { showReactionBar = !showReactionBar },
+                                        modifier = Modifier.testTag("story_reaction_toggle_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.AddReaction,
+                                            contentDescription = "Beri reaksi cepat",
+                                            tint = Color.White
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (replyDraft.trim().isNotEmpty()) {
+                                Surface(
+                                    onClick = { submitStoryReply() },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("story_reply_send_btn")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Outlined.Send,
+                                            contentDescription = "Kirim balasan status",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1101,18 +1160,19 @@ private fun StoryViewerDialog(
         }
     }
 
-    if (showEmojiPickerSheet) {
+    val overlayStory = activeStoryForOverlay ?: groups.getOrNull(pagerState.currentPage)?.stories?.firstOrNull()
+    if (showEmojiPickerSheet && overlayStory != null) {
         EmojiPickerBottomSheet(
-            selectedEmoji = story.reactions[currentUid],
+            selectedEmoji = overlayStory.reactions[currentUid],
             onSelectEmoji = { emoji ->
-                onToggleReaction(story, emoji)
+                onToggleReaction(overlayStory, emoji)
                 showEmojiPickerSheet = false
             },
             onDismiss = { showEmojiPickerSheet = false }
         )
     }
 
-    if (showDeleteConfirm) {
+    if (showDeleteConfirm && overlayStory != null) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("Hapus Status?") },
@@ -1121,7 +1181,7 @@ private fun StoryViewerDialog(
                 Button(
                     onClick = {
                         showDeleteConfirm = false
-                        onDeleteStory(story)
+                        onDeleteStory(overlayStory)
                     }
                 ) { Text("Hapus") }
             },

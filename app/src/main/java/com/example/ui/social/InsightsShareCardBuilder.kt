@@ -65,10 +65,11 @@ object InsightsShareCardBuilder {
             }.joinToString(" • ")
         }
 
+        val uniqueDays = filtered.map { it.logDate }.toSet().size
         return ShareableAppCard(
             category = SocialConstants.APP_CARD_MOOD_BUBBLE,
             title = "Mood Bubble • $scopeLabel",
-            subtitle = "$total hari tercatat • $summaryLine",
+            subtitle = "$total entri ($uniqueDays hari) • $summaryLine",
             metricText = metric,
             payload = payloadJson
         )
@@ -130,7 +131,7 @@ object InsightsShareCardBuilder {
         monthOffset: Int = 0,
         yearOffset: Int = 0
     ): ShareableAppCard {
-        val moodByDate = moods.associateBy { it.logDate }
+        val moodByDate = MoodVisualPalette.aggregateMoodsByDate(moods).mapValues { it.value.dominantLevel }
         return if (!isYearView) {
             val cal = Calendar.getInstance().apply {
                 set(Calendar.DAY_OF_MONTH, 1)
@@ -146,7 +147,7 @@ object InsightsShareCardBuilder {
             var filledCount = 0
             for (d in 1..daysInMonth) {
                 val iso = String.format(Locale.US, "%04d-%02d-%02d", year, monthZero + 1, d)
-                val lvl = moodByDate[iso]?.moodLevel ?: 0
+                val lvl = moodByDate[iso] ?: 0
                 if (lvl > 0) filledCount++
                 daysArr.put(lvl)
             }
@@ -178,7 +179,7 @@ object InsightsShareCardBuilder {
                 val sb = StringBuilder(daysInMonth)
                 for (d in 1..daysInMonth) {
                     val iso = String.format(Locale.US, "%04d-%02d-%02d", year, m + 1, d)
-                    val lvl = moodByDate[iso]?.moodLevel ?: 0
+                    val lvl = moodByDate[iso] ?: 0
                     if (lvl in 1..5) {
                         filledCount++
                         countsByLvl[lvl]++

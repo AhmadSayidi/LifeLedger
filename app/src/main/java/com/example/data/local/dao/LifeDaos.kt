@@ -27,6 +27,9 @@ interface MoodLogDao {
     @Query("SELECT * FROM mood_logs WHERE logDate = :logDate LIMIT 1")
     suspend fun getForDate(logDate: String): MoodLogEntity?
 
+    @Query("SELECT * FROM mood_logs WHERE logDate = :logDate ORDER BY recordedAt ASC")
+    suspend fun getAllForDate(logDate: String): List<MoodLogEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(mood: MoodLogEntity): Long
 

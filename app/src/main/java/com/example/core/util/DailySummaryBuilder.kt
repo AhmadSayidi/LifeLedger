@@ -82,7 +82,7 @@ object DailySummaryBuilder {
         appendLine("• Uang Keluar: ${formatRupiah(summary.expenseToday)}")
         appendLine("• Selisih Bersih: ${formatSignedRupiah(summary.netToday)}")
         appendLine("• Laba Bisnis Pulsa (${summary.pulsaCountToday} sukses): ${formatSignedRupiah(summary.pulsaProfitToday)}")
-        appendLine("• Kebiasaan: ${summary.habitsDone}/${summary.habitsTotal} selesai")
+        appendLine("• Rutinitas: ${summary.habitsDone}/${summary.habitsTotal} selesai")
         append("• Mood Hari Ini: ${if (summary.hasMood) "${summary.moodEmoji} ${summary.moodLabel}" else summary.moodLabel}")
     }
 }

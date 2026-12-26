@@ -12,13 +12,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -380,9 +380,11 @@ fun ShareAppDataBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 16.dp),
+                .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -505,17 +507,14 @@ fun ShareAppDataBottomSheet(
                 )
             }
 
-            // Scrollable item picker
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 120.dp, max = 230.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(vertical = 2.dp)
+            // Scroll-friendly item picker inside parent verticalScroll
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 when (selectedCategory) {
                     SocialConstants.APP_CARD_INSIGHTS -> {
-                        items(insightChoices, key = { "ins_${it.category}_${it.title}" }) { card ->
+                        insightChoices.forEach { card ->
                             val isSelected = rawSelectedCard?.category == card.category &&
                                 rawSelectedCard?.title == card.title
                             ShareCandidateRow(
@@ -529,55 +528,51 @@ fun ShareAppDataBottomSheet(
 
                     SocialConstants.APP_CARD_FINANCE -> {
                         if (onOpenTransferSaldo != null) {
-                            item(key = "finance_transfer_saldo_shortcut") {
-                                Surface(
-                                    onClick = {
-                                        onDismiss()
-                                        onOpenTransferSaldo()
-                                    },
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = Color(0xFFCCFBF1),
-                                    border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.35f)),
-                                    shadowElevation = 0.dp,
+                            Surface(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenTransferSaldo()
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFFCCFBF1),
+                                border = BorderStroke(1.dp, Color(0xFF0F766E).copy(alpha = 0.35f)),
+                                shadowElevation = 0.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("share_finance_transfer_saldo_btn")
+                            ) {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .testTag("share_finance_transfer_saldo_btn")
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.SwapHoriz,
-                                            contentDescription = null,
-                                            tint = Color(0xFF0F766E),
-                                            modifier = Modifier.size(22.dp)
+                                    Icon(
+                                        imageVector = Icons.Outlined.SwapHoriz,
+                                        contentDescription = null,
+                                        tint = Color(0xFF0F766E),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Transfer Saldo ke Teman",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = Color(0xFF0F766E)
                                         )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Transfer Saldo ke Teman",
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = Color(0xFF0F766E)
-                                            )
-                                            Text(
-                                                text = "Kirim catatan transfer tersinkron (Pengeluaran / Pemasukan)",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color(0xFF115E59)
-                                            )
-                                        }
+                                        Text(
+                                            text = "Kirim catatan transfer tersinkron (Pengeluaran / Pemasukan)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF115E59)
+                                        )
                                     }
                                 }
                             }
                         }
                         if (recentTransactions.isEmpty()) {
-                            item {
-                                ShareEmptyHint("Belum ada transaksi keuangan untuk dibagikan.")
-                            }
+                            ShareEmptyHint("Belum ada transaksi keuangan untuk dibagikan.")
                         } else {
-                            items(recentTransactions, key = { "tx_${it.id}" }) { tx ->
+                            recentTransactions.take(6).forEach { tx ->
                                 val typeLabel = when (tx.type) {
                                     TransactionType.PEMASUKAN -> "Pemasukan"
                                     TransactionType.PENGELUARAN -> "Pengeluaran"
@@ -613,24 +608,22 @@ fun ShareAppDataBottomSheet(
                     }
 
                     SocialConstants.APP_CARD_HABIT -> {
-                        item(key = "habit_global_summary") {
-                            val totalHabits = state.life.habits.size
-                            val summaryCard = ShareableAppCard(
-                                category = SocialConstants.APP_CARD_HABIT,
-                                title = "Ringkasan Streak & Rutinitas",
-                                subtitle = "Selesai hari ini: $completedTodayCount/$totalHabits rutinitas",
-                                metricText = "$globalStreak hari streak"
-                            )
-                            val isSelected = rawSelectedCard?.category == SocialConstants.APP_CARD_HABIT &&
-                                rawSelectedCard?.title == summaryCard.title
-                            ShareCandidateRow(
-                                title = summaryCard.title,
-                                subtitle = "${summaryCard.metricText} • ${summaryCard.subtitle}",
-                                selected = isSelected,
-                                onClick = { rawSelectedCard = summaryCard }
-                            )
-                        }
-                        items(state.life.habits, key = { "hab_${it.id}" }) { habit ->
+                        val totalHabits = state.life.habits.size
+                        val summaryCard = ShareableAppCard(
+                            category = SocialConstants.APP_CARD_HABIT,
+                            title = "Ringkasan Streak & Rutinitas",
+                            subtitle = "Selesai hari ini: $completedTodayCount/$totalHabits rutinitas",
+                            metricText = "$globalStreak hari streak"
+                        )
+                        val isSummarySelected = rawSelectedCard?.category == SocialConstants.APP_CARD_HABIT &&
+                            rawSelectedCard?.title == summaryCard.title
+                        ShareCandidateRow(
+                            title = summaryCard.title,
+                            subtitle = "${summaryCard.metricText} • ${summaryCard.subtitle}",
+                            selected = isSummarySelected,
+                            onClick = { rawSelectedCard = summaryCard }
+                        )
+                        state.life.habits.forEach { habit ->
                             val period = HabitTargetPeriod.entries.firstOrNull { it.name == habit.targetPeriod }
                                 ?: HabitTargetPeriod.DAILY
                             val habitCard = ShareableAppCard(
@@ -652,11 +645,9 @@ fun ShareAppDataBottomSheet(
 
                     SocialConstants.APP_CARD_ACTIVITY -> {
                         if (recentActivities.isEmpty() && upcomingSchedules.isEmpty()) {
-                            item {
-                                ShareEmptyHint("Belum ada log aktivitas atau jadwal untuk dibagikan.")
-                            }
+                            ShareEmptyHint("Belum ada log aktivitas atau jadwal untuk dibagikan.")
                         } else {
-                            items(recentActivities, key = { "act_${it.id}" }) { act ->
+                            recentActivities.take(5).forEach { act ->
                                 val actCard = ShareableAppCard(
                                     category = SocialConstants.APP_CARD_ACTIVITY,
                                     title = act.title,
@@ -678,7 +669,7 @@ fun ShareAppDataBottomSheet(
                                     onClick = { rawSelectedCard = actCard }
                                 )
                             }
-                            items(upcomingSchedules, key = { "sch_${it.id}" }) { sch ->
+                            upcomingSchedules.take(5).forEach { sch ->
                                 val statusText = if (sch.isCompleted) "Selesai" else "Terjadwal"
                                 val schCard = ShareableAppCard(
                                     category = SocialConstants.APP_CARD_ACTIVITY,
@@ -704,37 +695,33 @@ fun ShareAppDataBottomSheet(
 
                     SocialConstants.APP_CARD_JOURNAL -> {
                         if (state.prefs.lockJournal) {
-                            item {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                                    modifier = Modifier.fillMaxWidth()
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Outlined.Lock,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = "Jurnal sedang dikunci demi privasi. Buka kunci dari tab Jurnal jika ingin membagikan cuplikan.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
+                                    Icon(
+                                        Icons.Outlined.Lock,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "Jurnal sedang dikunci demi privasi. Buka kunci dari tab Jurnal jika ingin membagikan cuplikan.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         } else if (recentJournals.isEmpty()) {
-                            item {
-                                ShareEmptyHint("Belum ada entri jurnal untuk dibagikan.")
-                            }
+                            ShareEmptyHint("Belum ada entri jurnal untuk dibagikan.")
                         } else {
-                            items(recentJournals, key = { "jrn_${it.id}" }) { entry ->
+                            recentJournals.take(6).forEach { entry ->
                                 val moodPart = entry.moodLevel?.let { lvl ->
                                     val (e, l) = moodEmojiAndLabel(lvl)
                                     "$e $l"

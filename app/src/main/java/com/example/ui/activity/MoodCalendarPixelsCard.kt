@@ -2,6 +2,7 @@ package com.example.ui.activity
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -26,11 +29,24 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.ShowChart
+import androidx.compose.material3.FilterChip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import com.example.data.social.ShareableAppCard
 import com.example.ui.social.InsightsShareCardBuilder
+import kotlin.math.roundToInt
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -85,11 +101,13 @@ fun MoodCalendarPixelsCard(
 ) {
     val todayIso = todayIsoDate()
     var isYearView by remember { mutableStateOf(false) }
+    // 0 = Kalender, 1 = Garis, 2 = Batang
+    var chartMode by remember { mutableIntStateOf(0) }
     var monthOffset by remember { mutableIntStateOf(0) }
     var yearOffset by remember { mutableIntStateOf(0) }
     var selectedDateIso by remember { mutableStateOf(todayIso) }
 
-    val moodByDate = remember(moods) { moods.associateBy { it.logDate } }
+    val daySummaryByDate = remember(moods) { MoodVisualPalette.aggregateMoodsByDate(moods) }
     val activeHabitIds = remember(habits) { habits.map { it.id }.toSet() }
     val habitNameById = remember(habits) { habits.associate { it.id to it.name } }
     val habitLogsByDate = remember(habitLogs, activeHabitIds) {
@@ -114,12 +132,21 @@ fun MoodCalendarPixelsCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (isYearView) "Year in Colours" else "Kalender Mood",
+                    text = when {
+                        chartMode == 1 -> "Grafik Tren Mood"
+                        chartMode == 2 -> "Distribusi Mood"
+                        isYearView -> "Year in Colours"
+                        else -> "Kalender Mood"
+                    },
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Ketuk tanggal untuk melihat ringkasan hari itu",
+                    text = when (chartMode) {
+                        1 -> "Rata-rata skor mood harian (1–5)"
+                        2 -> "Frekuensi tiap jenis mood pada periode ini"
+                        else -> "Warna dari mood dominan/rata-rata tiap hari"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -169,19 +196,127 @@ fun MoodCalendarPixelsCard(
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
 
-        if (!isYearView) {
-            val calendar = remember(monthOffset) {
-                Calendar.getInstance().apply {
-                    set(Calendar.DAY_OF_MONTH, 1)
-                    add(Calendar.MONTH, monthOffset)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = chartMode == 0,
+                onClick = { chartMode = 0 },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.CalendarMonth,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = { Text("Kalender", style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.testTag("mood_chart_mode_calendar")
+            )
+            FilterChip(
+                selected = chartMode == 1,
+                onClick = { chartMode = 1 },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.ShowChart,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = { Text("Garis", style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.testTag("mood_chart_mode_line")
+            )
+            FilterChip(
+                selected = chartMode == 2,
+                onClick = { chartMode = 2 },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.BarChart,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = { Text("Batang", style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.testTag("mood_chart_mode_bar")
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // Shared period selector (Month / Year)
+        val activeCalendar = remember(monthOffset) {
+            Calendar.getInstance().apply {
+                set(Calendar.DAY_OF_MONTH, 1)
+                add(Calendar.MONTH, monthOffset)
+            }
+        }
+        val activeYear = remember(yearOffset) {
+            Calendar.getInstance().apply { add(Calendar.YEAR, yearOffset) }.get(Calendar.YEAR)
+        }
+        val monthTitle = remember(monthOffset) {
+            SimpleDateFormat("MMMM yyyy", calLocaleId).format(activeCalendar.time)
+                .replaceFirstChar { it.uppercase() }
+        }
+        val monthPrefix = remember(activeCalendar) {
+            String.format(
+                Locale.US,
+                "%04d-%02d",
+                activeCalendar.get(Calendar.YEAR),
+                activeCalendar.get(Calendar.MONTH) + 1
+            )
+        }
+        val yearPrefix = activeYear.toString()
+        val scopedMoods = remember(moods, isYearView, monthPrefix, yearPrefix) {
+            if (isYearView) moods.filter { it.logDate.startsWith(yearPrefix) }
+            else moods.filter { it.logDate.startsWith(monthPrefix) }
+        }
+        val scopedDayCount = remember(scopedMoods) {
+            scopedMoods.map { it.logDate }.toSet().size
+        }
+
+        if (chartMode != 0) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                IconButton(
+                    onClick = { if (isYearView) yearOffset -= 1 else monthOffset -= 1 },
+                    modifier = Modifier.testTag("mood_chart_prev_period")
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "Periode sebelumnya")
+                }
+                Text(
+                    text = if (isYearView) "$activeYear ($scopedDayCount hari)" else monthTitle,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                )
+                IconButton(
+                    onClick = { if (isYearView) yearOffset += 1 else monthOffset += 1 },
+                    modifier = Modifier.testTag("mood_chart_next_period")
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "Periode berikutnya")
                 }
             }
-            val monthTitle = remember(monthOffset) {
-                SimpleDateFormat("MMMM yyyy", calLocaleId).format(calendar.time)
-                    .replaceFirstChar { it.uppercase() }
+            Spacer(Modifier.height(6.dp))
+            if (chartMode == 1) {
+                MoodTrendLineChart(
+                    isYearView = isYearView,
+                    calendar = activeCalendar,
+                    targetYear = activeYear,
+                    daySummaryByDate = daySummaryByDate,
+                    scopedMoods = scopedMoods
+                )
+            } else {
+                MoodFrequencyBarChart(scopedMoods = scopedMoods)
             }
+        } else if (!isYearView) {
+            val calendar = activeCalendar
+            val monthTitleHeader = monthTitle
             val year = calendar.get(Calendar.YEAR)
             val monthZero = calendar.get(Calendar.MONTH)
             val daysInMonth = calendar.getActualMaximum(Calendar.DAY_OF_MONTH)
@@ -199,7 +334,7 @@ fun MoodCalendarPixelsCard(
                 ) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "Bulan sebelumnya")
                 }
-                Text(monthTitle, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                Text(monthTitleHeader, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
                 IconButton(
                     onClick = { monthOffset += 1 },
                     modifier = Modifier.testTag("mood_cal_next_month")
@@ -233,7 +368,7 @@ fun MoodCalendarPixelsCard(
                                 Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))
                             } else {
                                 val iso = String.format(Locale.US, "%04d-%02d-%02d", year, monthZero + 1, dayNum)
-                                val mood = moodByDate[iso]
+                                val daySummary = daySummaryByDate[iso]
                                 val hasExtras = habitLogsByDate[iso].orEmpty().any { it.completed } ||
                                     activitiesByDate[iso].orEmpty().isNotEmpty() ||
                                     schedulesByDate[iso].orEmpty().isNotEmpty()
@@ -241,9 +376,9 @@ fun MoodCalendarPixelsCard(
                                 val isSelected = iso == selectedDateIso
                                 val isFuture = iso > todayIso
 
-                                val bg = mood?.let { MoodVisualPalette.pastelCellBg(it.moodLevel) }
+                                val bg = daySummary?.let { MoodVisualPalette.pastelCellBg(it.dominantLevel) }
                                     ?: MaterialTheme.colorScheme.surfaceContainerHigh
-                                val fg = mood?.let { MoodVisualPalette.onPastelText(it.moodLevel) }
+                                val fg = daySummary?.let { MoodVisualPalette.onPastelText(it.dominantLevel) }
                                     ?: if (isFuture) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                                     else MaterialTheme.colorScheme.onSurface
 
@@ -266,10 +401,20 @@ fun MoodCalendarPixelsCard(
                                         Text(
                                             text = dayNum.toString(),
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontWeight = if (isToday || isSelected || mood != null) FontWeight.Bold else FontWeight.Normal
+                                                fontWeight = if (isToday || isSelected || daySummary != null) FontWeight.Bold else FontWeight.Normal
                                             ),
                                             color = fg
                                         )
+                                        if (daySummary != null && daySummary.entryCount > 1) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(3.dp)
+                                                    .size(5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(fg.copy(alpha = 0.72f))
+                                            )
+                                        }
                                         if (hasExtras) {
                                             Box(
                                                 modifier = Modifier
@@ -278,7 +423,7 @@ fun MoodCalendarPixelsCard(
                                                     .size(4.dp)
                                                     .clip(CircleShape)
                                                     .background(
-                                                        if (mood != null) fg.copy(alpha = 0.7f)
+                                                        if (daySummary != null) fg.copy(alpha = 0.7f)
                                                         else MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
                                                     )
                                             )
@@ -291,11 +436,10 @@ fun MoodCalendarPixelsCard(
                 }
             }
         } else {
-            val targetYear = remember(yearOffset) {
-                Calendar.getInstance().apply { add(Calendar.YEAR, yearOffset) }.get(Calendar.YEAR)
+            val targetYear = activeYear
+            val yearDaySummaries = remember(daySummaryByDate, yearPrefix) {
+                daySummaryByDate.filterKeys { it.startsWith(yearPrefix) }.values
             }
-            val yearPrefix = targetYear.toString()
-            val yearMoods = remember(moods, yearPrefix) { moods.filter { it.logDate.startsWith(yearPrefix) } }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -309,7 +453,7 @@ fun MoodCalendarPixelsCard(
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "Tahun sebelumnya")
                 }
                 Text(
-                    text = "$targetYear (${yearMoods.size} hari)",
+                    text = "$targetYear (${yearDaySummaries.size} hari)",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                 )
                 IconButton(
@@ -369,10 +513,10 @@ fun MoodCalendarPixelsCard(
                                     Spacer(modifier = Modifier.size(20.dp, 12.dp))
                                 } else {
                                     val iso = String.format(Locale.US, "%04d-%02d-%02d", targetYear, mIdx + 1, day)
-                                    val mood = moodByDate[iso]
+                                    val daySummary = daySummaryByDate[iso]
                                     val isSelected = iso == selectedDateIso
                                     val isToday = iso == todayIso
-                                    val cellColor = mood?.let { MoodVisualPalette.orbColor(it.moodLevel) }
+                                    val cellColor = daySummary?.let { MoodVisualPalette.orbColor(it.dominantLevel) }
                                         ?: MaterialTheme.colorScheme.surfaceContainerHigh
 
                                     Box(
@@ -410,7 +554,7 @@ fun MoodCalendarPixelsCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 (5 downTo 1).forEach { lvl ->
-                    val count = yearMoods.count { it.moodLevel == lvl }
+                    val count = yearDaySummaries.count { it.dominantLevel == lvl }
                     val (emoji, _) = moodEmojiAndLabel(lvl)
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -438,8 +582,8 @@ fun MoodCalendarPixelsCard(
 
         Spacer(Modifier.height(10.dp))
 
-        // Compact legend strip for Month view
-        if (!isYearView) {
+        // Compact legend strip for Month Calendar view
+        if (chartMode == 0 && !isYearView) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -474,7 +618,7 @@ fun MoodCalendarPixelsCard(
         SelectedDaySummaryPanel(
             selectedDateIso = selectedDateIso,
             isToday = selectedDateIso == todayIso,
-            mood = moodByDate[selectedDateIso],
+            daySummary = daySummaryByDate[selectedDateIso],
             dayHabitLogs = habitLogsByDate[selectedDateIso].orEmpty(),
             habitNameById = habitNameById,
             dayActivities = activitiesByDate[selectedDateIso].orEmpty(),
@@ -488,7 +632,7 @@ fun MoodCalendarPixelsCard(
 private fun SelectedDaySummaryPanel(
     selectedDateIso: String,
     isToday: Boolean,
-    mood: MoodLogEntity?,
+    daySummary: DayMoodSummary?,
     dayHabitLogs: List<HabitLogEntity>,
     habitNameById: Map<Long, String>,
     dayActivities: List<ActivityLogEntity>,
@@ -515,16 +659,20 @@ private fun SelectedDaySummaryPanel(
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.primary
             )
-            if (mood != null) {
-                val (emoji, label) = moodEmojiAndLabel(mood.moodLevel)
+            if (daySummary != null) {
+                val (emoji, label) = moodEmojiAndLabel(daySummary.dominantLevel)
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = MoodVisualPalette.pastelCellBg(mood.moodLevel)
+                    color = MoodVisualPalette.pastelCellBg(daySummary.dominantLevel)
                 ) {
                     Text(
-                        text = "$emoji $label",
+                        text = if (daySummary.entryCount > 1) {
+                            "$emoji $label • ${String.format(Locale.US, "%.1f", daySummary.avgScore)}/5"
+                        } else {
+                            "$emoji $label"
+                        },
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MoodVisualPalette.onPastelText(mood.moodLevel),
+                        color = MoodVisualPalette.onPastelText(daySummary.dominantLevel),
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                     )
                 }
@@ -537,9 +685,33 @@ private fun SelectedDaySummaryPanel(
             }
         }
 
-        if (!mood?.note.isNullOrBlank()) {
+        if (daySummary != null && daySummary.entryCount > 1) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                daySummary.entries.forEach { entry ->
+                    val slotIdx = MoodVisualPalette.slotIndexForTime(entry.recordedAt)
+                    val (emoji, _) = moodEmojiAndLabel(entry.moodLevel)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MoodVisualPalette.pastelCellBg(entry.moodLevel).copy(alpha = 0.65f)
+                    ) {
+                        Text(
+                            text = "${MoodVisualPalette.slotShortLabel(slotIdx)} $emoji",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MoodVisualPalette.onPastelText(entry.moodLevel),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        val noteText = daySummary?.entries?.lastOrNull { it.note.isNotBlank() }?.note
+        if (!noteText.isNullOrBlank()) {
             Text(
-                text = "“${mood.note}”",
+                text = "“$noteText”",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -647,6 +819,310 @@ private fun DaySummaryChip(
                 color = tint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun MoodTrendLineChart(
+    isYearView: Boolean,
+    calendar: Calendar,
+    targetYear: Int,
+    daySummaryByDate: Map<String, DayMoodSummary>,
+    scopedMoods: List<MoodLogEntity>
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val points: List<Pair<String, Double>> = remember(isYearView, calendar, targetYear, daySummaryByDate) {
+        if (isYearView) {
+            (0..11).mapNotNull { m ->
+                val prefix = String.format(Locale.US, "%04d-%02d", targetYear, m + 1)
+                val monthDays = daySummaryByDate.filterKeys { it.startsWith(prefix) }.values
+                if (monthDays.isEmpty()) null
+                else monthInitials[m] to monthDays.map { it.avgScore }.average()
+            }
+        } else {
+            val year = calendar.get(Calendar.YEAR)
+            val monthZero = calendar.get(Calendar.MONTH)
+            val daysInMonth = calendar.getActualMaximum(Calendar.DAY_OF_MONTH)
+            (1..daysInMonth).mapNotNull { d ->
+                val iso = String.format(Locale.US, "%04d-%02d-%02d", year, monthZero + 1, d)
+                daySummaryByDate[iso]?.let { "$d" to it.avgScore }
+            }
+        }
+    }
+
+    if (points.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Belum ada data mood pada periode ini.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+
+    val avgScore = remember(scopedMoods) {
+        if (scopedMoods.isEmpty()) 0.0 else scopedMoods.map { it.moodLevel }.average()
+    }
+    val minScore = points.minOf { it.second }
+    val maxScore = points.maxOf { it.second }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("mood_line_chart"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ChartStatPill(
+                label = "Rata-rata",
+                value = String.format(Locale.US, "%.1f/5", avgScore),
+                modifier = Modifier.weight(1f)
+            )
+            ChartStatPill(
+                label = "Tertinggi",
+                value = String.format(Locale.US, "%.1f", maxScore),
+                modifier = Modifier.weight(1f)
+            )
+            ChartStatPill(
+                label = "Terendah",
+                value = String.format(Locale.US, "%.1f", minScore),
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(164.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(24.dp)
+                    .fillMaxHeight()
+                    .padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                (5 downTo 1).forEach { lvl ->
+                    Text(
+                        text = moodEmojiAndLabel(lvl).first,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(vertical = 12.dp, horizontal = 6.dp)
+            ) {
+                val w = size.width
+                val h = size.height
+                val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+                (0..4).forEach { i ->
+                    val y = h * (i / 4f)
+                    drawLine(
+                        color = gridColor,
+                        start = Offset(0f, y),
+                        end = Offset(w, y),
+                        strokeWidth = 1.dp.toPx(),
+                        pathEffect = dash
+                    )
+                }
+
+                val stepX = if (points.size <= 1) 0f else w / (points.size - 1)
+                val coords = points.mapIndexed { idx, (_, score) ->
+                    val x = if (points.size <= 1) w / 2f else idx * stepX
+                    val yNorm = ((score - 1.0) / 4.0).toFloat().coerceIn(0f, 1f)
+                    val y = h * (1f - yNorm)
+                    Offset(x, y)
+                }
+
+                if (coords.size >= 2) {
+                    val linePath = Path().apply {
+                        moveTo(coords.first().x, coords.first().y)
+                        coords.drop(1).forEach { pt -> lineTo(pt.x, pt.y) }
+                    }
+                    val fillPath = Path().apply {
+                        addPath(linePath)
+                        lineTo(coords.last().x, h)
+                        lineTo(coords.first().x, h)
+                        close()
+                    }
+                    drawPath(
+                        path = fillPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(primary.copy(alpha = 0.28f), Color.Transparent)
+                        )
+                    )
+                    drawPath(
+                        path = linePath,
+                        color = primary,
+                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+
+                coords.forEachIndexed { idx, pt ->
+                    val lvl = points[idx].second.roundToInt().coerceIn(1, 5)
+                    drawCircle(
+                        color = Color.White,
+                        radius = 5.dp.toPx(),
+                        center = pt
+                    )
+                    drawCircle(
+                        color = MoodVisualPalette.orbColor(lvl),
+                        radius = 3.5.dp.toPx(),
+                        center = pt
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            val firstLabel = if (isYearView) points.first().first else "Tgl ${points.first().first}"
+            val lastLabel = if (isYearView) points.last().first else "Tgl ${points.last().first}"
+            Text(firstLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = "${points.size} titik (${scopedMoods.size} entri)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (points.size > 1) {
+                Text(lastLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoodFrequencyBarChart(
+    scopedMoods: List<MoodLogEntity>
+) {
+    if (scopedMoods.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Belum ada data mood pada periode ini.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+
+    val total = scopedMoods.size
+    val counts = remember(scopedMoods) {
+        (1..5).associateWith { lvl -> scopedMoods.count { it.moodLevel == lvl } }
+    }
+    val maxCount = (counts.values.maxOrNull() ?: 1).coerceAtLeast(1)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("mood_bar_chart"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        (5 downTo 1).forEach { lvl ->
+            val count = counts[lvl] ?: 0
+            val pct = (count * 100.0 / total).roundToInt()
+            val ratio = count.toFloat() / maxCount.toFloat()
+            val (emoji, _) = moodEmojiAndLabel(lvl)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(text = emoji, fontSize = 18.sp)
+                Text(
+                    text = MoodVisualPalette.shortLabel(lvl),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.width(48.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(16.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                ) {
+                    if (ratio > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(ratio.coerceIn(0.06f, 1f))
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(MoodVisualPalette.orbColor(lvl))
+                        )
+                    }
+                }
+                Text(
+                    text = "$count ($pct%)",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(56.dp)
+                )
+            }
+        }
+        Text(
+            text = "Total $total check-in mood pada periode ini",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun ChartStatPill(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

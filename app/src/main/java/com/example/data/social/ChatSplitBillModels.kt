@@ -166,6 +166,7 @@ data class RemoteDailyMoment(
     val caption: String = "",
     val dayKey: String = "",
     val visibleToUids: List<String> = emptyList(),
+    val viewedByUids: List<String> = emptyList(),
     val reactions: Map<String, String> = emptyMap(),
     val statusType: String = SocialConstants.STATUS_PHOTO,
     val cardCategory: String? = null,

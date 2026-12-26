@@ -1,9 +1,22 @@
 package com.example.ui.activity
 
 import androidx.compose.ui.graphics.Color
+import com.example.data.local.entity.MoodLogEntity
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
+
+data class DayMoodSummary(
+    val logDate: String,
+    val dominantLevel: Int,
+    val avgScore: Double,
+    val entryCount: Int,
+    val countsByLevel: Map<Int, Int>,
+    val entries: List<MoodLogEntity>,
+    val latestMood: MoodLogEntity
+)
 
 object MoodVisualPalette {
     // 1=Stres/Buruk (Merah/Pink), 2=Lelah/Sedih (Ungu), 3=Netral (Kuning),
@@ -42,5 +55,70 @@ object MoodVisualPalette {
 
     fun epochMillisToIsoDate(epochMillis: Long): String {
         return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(epochMillis))
+    }
+
+    // 6 slots of 4 hours each within a day: 00-03, 04-07, 08-11, 12-15, 16-19, 20-23
+    fun slotIndexForTime(epochMillis: Long): Int {
+        val hour = Calendar.getInstance().apply { timeInMillis = epochMillis }.get(Calendar.HOUR_OF_DAY)
+        return (hour / 4).coerceIn(0, 5)
+    }
+
+    fun slotLabel(slotIndex: Int): String = when (slotIndex.coerceIn(0, 5)) {
+        0 -> "Dini Hari"
+        1 -> "Pagi"
+        2 -> "Menjelang Siang"
+        3 -> "Siang"
+        4 -> "Sore"
+        else -> "Malam"
+    }
+
+    fun slotShortLabel(slotIndex: Int): String = when (slotIndex.coerceIn(0, 5)) {
+        0 -> "Dini"
+        1 -> "Pagi"
+        2 -> "Pagi+"
+        3 -> "Siang"
+        4 -> "Sore"
+        else -> "Malam"
+    }
+
+    fun slotRangeLabel(slotIndex: Int): String = when (slotIndex.coerceIn(0, 5)) {
+        0 -> "00:00–03:59"
+        1 -> "04:00–07:59"
+        2 -> "08:00–11:59"
+        3 -> "12:00–15:59"
+        4 -> "16:00–19:59"
+        else -> "20:00–23:59"
+    }
+
+    fun aggregateDayMoods(dayMoods: List<MoodLogEntity>): DayMoodSummary? {
+        if (dayMoods.isEmpty()) return null
+        val ordered = dayMoods.sortedBy { it.recordedAt }
+        val counts = ordered.groupingBy { it.moodLevel.coerceIn(1, 5) }.eachCount()
+        val avg = ordered.map { it.moodLevel.coerceIn(1, 5) }.average()
+        val roundedAvg = avg.roundToInt().coerceIn(1, 5)
+        val maxCount = counts.values.maxOrNull() ?: 0
+        val tiedTopLevels = counts.filterValues { it == maxCount }.keys
+        // Dominant mood: highest frequency; if tied, prefer rounded average or latest entry in the tie
+        val dominant = when {
+            tiedTopLevels.size == 1 -> tiedTopLevels.first()
+            roundedAvg in tiedTopLevels -> roundedAvg
+            else -> ordered.lastOrNull { it.moodLevel.coerceIn(1, 5) in tiedTopLevels }?.moodLevel?.coerceIn(1, 5) ?: roundedAvg
+        }
+        return DayMoodSummary(
+            logDate = ordered.first().logDate,
+            dominantLevel = dominant,
+            avgScore = avg,
+            entryCount = ordered.size,
+            countsByLevel = counts,
+            entries = ordered,
+            latestMood = ordered.last()
+        )
+    }
+
+    fun aggregateMoodsByDate(moods: List<MoodLogEntity>): Map<String, DayMoodSummary> {
+        return moods
+            .groupBy { it.logDate }
+            .mapNotNull { (date, list) -> aggregateDayMoods(list)?.let { date to it } }
+            .toMap()
     }
 }

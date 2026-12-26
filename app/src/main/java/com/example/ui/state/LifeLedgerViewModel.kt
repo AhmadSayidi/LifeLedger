@@ -1214,9 +1214,12 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
         _toastMessage.emit("Aset dihapus.")
     }
 
-    // --- Mood (Maksimal 1x sehari) ---
+    // --- Mood (Check-in tiap 4 jam) ---
     fun addMood(level: Int, tags: String, note: String) = viewModelScope.launch {
         val (_, label) = moodEmojiAndLabel(level)
+        val slotName = com.example.ui.activity.MoodVisualPalette.slotLabel(
+            com.example.ui.activity.MoodVisualPalette.slotIndexForTime(System.currentTimeMillis())
+        )
         val wasUpdated = repo.upsertMoodForDate(
             MoodLogEntity(
                 moodLevel = level,
@@ -1227,8 +1230,8 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
             )
         )
         _toastMessage.emit(
-            if (wasUpdated) "Mood hari ini diperbarui."
-            else "Mood hari ini dicatat."
+            if (wasUpdated) "Mood slot $slotName diperbarui."
+            else "Mood slot $slotName dicatat."
         )
     }
 
@@ -2773,6 +2776,12 @@ class LifeLedgerViewModel(private val container: AppContainer) : ViewModel() {
                 ?: friendlyFirestoreMessage(err)
             _toastMessage.emit("Gagal mengunggah momen: $msg")
         }
+    }
+
+    fun markMomentViewed(moment: RemoteDailyMoment) = viewModelScope.launch {
+        val uid = _socialState.value.uid
+        if (uid.isBlank() || moment.authorUid == uid || uid in moment.viewedByUids) return@launch
+        chatSplitRepo.markDailyMomentViewed(moment.momentId)
     }
 
     fun toggleMomentReaction(moment: RemoteDailyMoment, emoji: String) = viewModelScope.launch {

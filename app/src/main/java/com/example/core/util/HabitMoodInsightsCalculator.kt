@@ -108,7 +108,7 @@ object HabitMoodInsightsCalculator {
         }
 
         val correlationText = bestHabitId?.let { hid ->
-            val hName = habitNameById[hid] ?: "kebiasaan"
+            val hName = habitNameById[hid] ?: "rutinitas"
             val scoreFmt = String.format(Locale.US, "%.1f", bestHabitAvgMood)
             "Paling sering merasa $bestHabitTopMoodLabel di hari kamu menyelesaikan \"$hName\" (rata-rata mood $scoreFmt/5 dari $bestHabitSample hari)."
         }

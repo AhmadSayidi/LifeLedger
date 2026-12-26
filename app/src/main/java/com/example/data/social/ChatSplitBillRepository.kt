@@ -759,6 +759,22 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun markDailyMomentViewed(momentId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: return Result.success(Unit)
+        if (momentId.isBlank()) return Result.success(Unit)
+        return try {
+            db.collection("daily_moments").document(momentId)
+                .update("viewedByUids", FieldValue.arrayUnion(uid))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.success(Unit)
+        }
+    }
+
     suspend fun deleteDailyMoment(momentId: String, @Suppress("UNUSED_PARAMETER") mediaPath: String? = null): Result<Unit> {
         val path = "daily_moments/$momentId"
         return try {
@@ -1193,6 +1209,7 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
         return try {
             val data = doc.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return null
             val visible = (data["visibleToUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+            val viewedBy = (data["viewedByUids"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
             val rawReactions = data["reactions"] as? Map<*, *> ?: emptyMap<Any, Any>()
             val reactions = rawReactions.entries.mapNotNull { (k, v) ->
                 val key = k as? String ?: return@mapNotNull null
@@ -1209,6 +1226,7 @@ class ChatSplitBillRepository(private val db: FirebaseFirestore) {
                 caption = data["caption"] as? String ?: "",
                 dayKey = data["dayKey"] as? String ?: "",
                 visibleToUids = visible,
+                viewedByUids = viewedBy,
                 reactions = reactions,
                 statusType = data["statusType"] as? String ?: SocialConstants.STATUS_PHOTO,
                 cardCategory = data["cardCategory"] as? String,

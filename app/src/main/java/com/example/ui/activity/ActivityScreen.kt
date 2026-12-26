@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.outlined.CalendarToday
@@ -224,7 +226,6 @@ private fun MoodTabContent(
     onShareCard: (ShareableAppCard?) -> Unit
 ) {
     val today = todayIsoDate()
-    val todayMood = state.life.latestMoodToday
     val dailyMissions = remember(
         today,
         state.finance.transactions,
@@ -255,22 +256,32 @@ private fun MoodTabContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
+            val currentSlot = MoodVisualPalette.slotIndexForTime(System.currentTimeMillis())
+            val currentSlotName = MoodVisualPalette.slotLabel(currentSlot)
+            val currentSlotRange = MoodVisualPalette.slotRangeLabel(currentSlot)
+            val todayMoods = state.life.moods
+                .filter { it.logDate == today }
+                .sortedBy { it.recordedAt }
+            val currentSlotMood = todayMoods.lastOrNull {
+                MoodVisualPalette.slotIndexForTime(it.recordedAt) == currentSlot
+            }
+
             LedgerCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
                 Text(
-                    text = "Bagaimana perasaanmu hari ini?",
+                    text = "Bagaimana perasaanmu sekarang?",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = if (todayMood != null) {
-                        val (tEmoji, tLabel) = moodEmojiAndLabel(todayMood.moodLevel)
-                        "Terpilih: $tEmoji $tLabel (${formatTimeOnly(todayMood.recordedAt)}) • Ketuk ulang untuk mengganti"
+                    text = if (currentSlotMood != null) {
+                        val (tEmoji, tLabel) = moodEmojiAndLabel(currentSlotMood.moodLevel)
+                        "Slot $currentSlotName ($currentSlotRange): $tEmoji $tLabel • Ketuk untuk memperbarui"
                     } else {
-                        "Maksimal 1 catatan mood per hari. Pilih ikon di bawah."
+                        "Slot $currentSlotName ($currentSlotRange) • Bisa check-in tiap 4 jam"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                 )
                 Spacer(Modifier.height(12.dp))
                 Row(
@@ -279,7 +290,7 @@ private fun MoodTabContent(
                 ) {
                     (1..5).forEach { level ->
                         val (emoji, label) = moodEmojiAndLabel(level)
-                        val isSelected = todayMood?.moodLevel == level
+                        val isSelected = currentSlotMood?.moodLevel == level
                         Surface(
                             onClick = { onAddMoodQuick(level) },
                             shape = MaterialTheme.shapes.medium,
@@ -313,6 +324,31 @@ private fun MoodTabContent(
                                     color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+                if (todayMoods.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        todayMoods.forEach { entry ->
+                            val sIdx = MoodVisualPalette.slotIndexForTime(entry.recordedAt)
+                            val (eEmoji, _) = moodEmojiAndLabel(entry.moodLevel)
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)
+                            ) {
+                                Text(
+                                    text = "${MoodVisualPalette.slotShortLabel(sIdx)} $eEmoji",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                 )
                             }
                         }
@@ -398,8 +434,11 @@ private fun MoodTabContent(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            val slotName = MoodVisualPalette.slotLabel(
+                                MoodVisualPalette.slotIndexForTime(mood.recordedAt)
+                            )
                             Text(
-                                text = formatDateTime(mood.recordedAt),
+                                text = "$slotName • ${formatDateTime(mood.recordedAt)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

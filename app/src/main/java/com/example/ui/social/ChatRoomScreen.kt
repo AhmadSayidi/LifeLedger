@@ -61,6 +61,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Mood
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -71,6 +72,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.example.data.local.entity.AccountEntity
 import com.example.data.social.CustomSticker
@@ -178,6 +185,9 @@ fun ChatRoomScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val messageInputFocusRequester = remember { FocusRequester() }
     val chatId = remember(currentUid, friend.friendUid) {
         SocialConstants.buildChatId(currentUid, friend.friendUid)
     }
@@ -634,12 +644,28 @@ fun ChatRoomScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         IconButton(
-                                            onClick = { showEmojiStickerPanel = !showEmojiStickerPanel },
+                                            onClick = {
+                                                if (showEmojiStickerPanel) {
+                                                    showEmojiStickerPanel = false
+                                                    scope.launch {
+                                                        delay(40)
+                                                        messageInputFocusRequester.requestFocus()
+                                                        keyboardController?.show()
+                                                    }
+                                                } else {
+                                                    keyboardController?.hide()
+                                                    focusManager.clearFocus()
+                                                    scope.launch {
+                                                        delay(60)
+                                                        showEmojiStickerPanel = true
+                                                    }
+                                                }
+                                            },
                                             modifier = Modifier.testTag("chat_sticker_button")
                                         ) {
                                             Icon(
-                                                imageVector = if (showEmojiStickerPanel) Icons.Outlined.Close else Icons.Outlined.SentimentSatisfied,
-                                                contentDescription = "Emoji & Stiker",
+                                                imageVector = if (showEmojiStickerPanel) Icons.Outlined.Keyboard else Icons.Outlined.SentimentSatisfied,
+                                                contentDescription = if (showEmojiStickerPanel) "Tampilkan keyboard" else "Emoji & Stiker",
                                                 tint = if (showEmojiStickerPanel) MaterialTheme.colorScheme.primary
                                                 else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -674,11 +700,19 @@ fun ChatRoomScreen(
                                                 ),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
+                                                    .focusRequester(messageInputFocusRequester)
+                                                    .onFocusChanged { focusState ->
+                                                        if (focusState.isFocused && showEmojiStickerPanel) {
+                                                            showEmojiStickerPanel = false
+                                                        }
+                                                    }
                                                     .testTag("chat_message_input")
                                             )
                                         }
                                         IconButton(
                                             onClick = {
+                                                keyboardController?.hide()
+                                                focusManager.clearFocus()
                                                 showEmojiStickerPanel = false
                                                 showAttachSheet = true
                                             },
@@ -1197,7 +1231,6 @@ fun ChatRoomScreen(
             onOpenTransferSaldo = onOpenTransferSaldo,
             onOpenShareMoment = onOpenShareAppData,
             onOpenMood = { showMoodDialog = true },
-            onStartVoiceNote = { startVoiceNote() },
             onDismiss = { showAttachSheet = false }
         )
     }

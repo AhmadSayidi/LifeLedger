@@ -722,13 +722,12 @@ fun ChatAttachmentBottomSheet(
     onOpenTransferSaldo: () -> Unit,
     onOpenShareMoment: () -> Unit,
     onOpenMood: () -> Unit,
-    onStartVoiceNote: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val actions = remember(
         onPickGallery, onOpenCamera, onOpenSplitBill,
-        onOpenTransferSaldo, onOpenShareMoment, onOpenMood, onStartVoiceNote
+        onOpenTransferSaldo, onOpenShareMoment, onOpenMood
     ) {
         listOf(
             AttachmentGridAction(
@@ -778,14 +777,6 @@ fun ChatAttachmentBottomSheet(
                 containerColor = Color(0xFFFEF3C7),
                 iconTint = Color(0xFFB45309),
                 onClick = onOpenMood
-            ),
-            AttachmentGridAction(
-                key = "voice_note",
-                label = "Voice Note",
-                icon = Icons.Outlined.Mic,
-                containerColor = Color(0xFFDCFCE7),
-                iconTint = Color(0xFF15803D),
-                onClick = onStartVoiceNote
             )
         )
     }

@@ -137,6 +137,7 @@ fun SocialScreen(
     onOpenShareMomentForStatus: () -> Unit = {},
     onToggleMomentReaction: (RemoteDailyMoment, String) -> Unit = { _, _ -> },
     onReplyToDailyMoment: (RemoteDailyMoment, String) -> Unit = { _, _ -> },
+    onMarkMomentViewed: (RemoteDailyMoment) -> Unit = {},
     onDeleteDailyMoment: (RemoteDailyMoment) -> Unit = {},
     onAuthSucceeded: () -> Unit,
     onSignedOut: () -> Unit,
@@ -835,6 +836,7 @@ fun SocialScreen(
                                     onOpenShareMomentForStatus = onOpenShareMomentForStatus,
                                     onToggleReaction = onToggleMomentReaction,
                                     onReplyToStory = onReplyToDailyMoment,
+                                    onMarkMomentViewed = onMarkMomentViewed,
                                     onDeleteMoment = onDeleteDailyMoment,
                                     onShowToast = onShowToast,
                                     openCreateTrigger = openStoryTrigger

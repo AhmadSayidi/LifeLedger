@@ -62,14 +62,23 @@ fun MoodBubbleCard(
     onShareCard: ((ShareableAppCard) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val todayMonthPrefix = todayIsoDate().take(7)
-    var showAllTime by remember { mutableStateOf(false) }
+    val todayIso = todayIsoDate()
+    val todayMonthPrefix = todayIso.take(7)
+    // 0 = Hari Ini, 1 = Bulan, 2 = Semua
+    var scopeMode by remember { mutableStateOf(1) }
 
-    val filteredMoods = remember(moods, showAllTime, todayMonthPrefix) {
-        if (showAllTime) moods else moods.filter { it.logDate.startsWith(todayMonthPrefix) }
+    val filteredMoods = remember(moods, scopeMode, todayIso, todayMonthPrefix) {
+        when (scopeMode) {
+            0 -> moods.filter { it.logDate == todayIso }
+            1 -> moods.filter { it.logDate.startsWith(todayMonthPrefix) }
+            else -> moods
+        }
     }
 
     val totalCount = filteredMoods.size
+    val uniqueDaysCount = remember(filteredMoods) {
+        filteredMoods.map { it.logDate }.toSet().size
+    }
     val countsByLevel = remember(filteredMoods) {
         (1..5).associateWith { lvl -> filteredMoods.count { it.moodLevel == lvl } }
     }
@@ -132,46 +141,57 @@ fun MoodBubbleCard(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = if (totalCount == 0) "Catat mood untuk mengisi bola warnamu"
-                    else "Komposisi $totalCount hari mood tercatat",
+                    text = when {
+                        totalCount == 0 && scopeMode == 0 -> "Check-in tiap 4 jam untuk isi gradasi hari ini"
+                        totalCount == 0 -> "Catat mood untuk mengisi bola warnamu"
+                        scopeMode == 0 -> "Komposisi $totalCount check-in hari ini"
+                        else -> "Komposisi $totalCount entri • $uniqueDaysCount hari tercatat"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = !showAllTime,
-                    onClick = { showAllTime = false },
-                    label = { Text("Bulan", style = MaterialTheme.typography.labelSmall) },
-                    modifier = Modifier.testTag("mood_bubble_scope_month")
-                )
-                FilterChip(
-                    selected = showAllTime,
-                    onClick = { showAllTime = true },
-                    label = { Text("Semua", style = MaterialTheme.typography.labelSmall) },
-                    modifier = Modifier.testTag("mood_bubble_scope_all")
-                )
-                if (onShareCard != null) {
-                    IconButton(
-                        onClick = {
-                            onShareCard(
-                                InsightsShareCardBuilder.buildMoodBubbleCard(moods, allTime = showAllTime)
-                            )
-                        },
-                        modifier = Modifier.testTag("mood_bubble_share_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = "Bagikan Momen Mood Bubble",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+            if (onShareCard != null) {
+                IconButton(
+                    onClick = {
+                        onShareCard(
+                            InsightsShareCardBuilder.buildMoodBubbleCard(moods, allTime = scopeMode == 2)
                         )
-                    }
+                    },
+                    modifier = Modifier.testTag("mood_bubble_share_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = "Bagikan Momen Mood Bubble",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = scopeMode == 0,
+                onClick = { scopeMode = 0 },
+                label = { Text("Hari Ini", style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.testTag("mood_bubble_scope_today")
+            )
+            FilterChip(
+                selected = scopeMode == 1,
+                onClick = { scopeMode = 1 },
+                label = { Text("Bulan", style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.testTag("mood_bubble_scope_month")
+            )
+            FilterChip(
+                selected = scopeMode == 2,
+                onClick = { scopeMode = 2 },
+                label = { Text("Semua", style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.testTag("mood_bubble_scope_all")
+            )
         }
 
         Spacer(Modifier.height(14.dp))

@@ -657,38 +657,45 @@ class LifeLedgerRepository(private val db: AppDatabase) {
         }
     suspend fun deleteInvestment(id: Long) = db.investmentDao().deleteById(id)
 
-    // --- Mood (Maksimal 1 per tanggal yyyy-MM-dd) ---
+    // --- Mood (Check-in tiap slot 4 jam dalam sehari) ---
     val allMoods: Flow<List<MoodLogEntity>> = db.moodLogDao().observeAll()
     fun latestMoodToday(): Flow<MoodLogEntity?> = db.moodLogDao().observeLatestForDate(todayIsoDate())
 
     /**
-     * Inserts a new mood for [mood.logDate] or updates the existing row if one already exists.
-     * Returns true if an existing row was updated, false if newly inserted.
+     * Inserts a new mood for [mood.logDate] in the current 4-hour slot, or updates the existing
+     * entry in that same 4-hour slot. Returns true if an existing slot entry was updated.
      */
     suspend fun upsertMoodForDate(mood: MoodLogEntity): Boolean = db.withTransaction {
-        val existing = db.moodLogDao().getForDate(mood.logDate)
-        if (existing != null) {
+        val now = System.currentTimeMillis()
+        val currentSlot = com.example.ui.activity.MoodVisualPalette.slotIndexForTime(now)
+        val sameDayEntries = db.moodLogDao().getAllForDate(mood.logDate)
+        val existingInSlot = sameDayEntries.lastOrNull {
+            com.example.ui.activity.MoodVisualPalette.slotIndexForTime(it.recordedAt) == currentSlot
+        }
+        if (existingInSlot != null) {
             db.moodLogDao().update(
-                existing.copy(
+                existingInSlot.copy(
                     moodLevel = mood.moodLevel,
                     moodLabel = mood.moodLabel,
-                    tags = mood.tags.ifBlank { existing.tags },
-                    note = mood.note.ifBlank { existing.note },
-                    recordedAt = System.currentTimeMillis()
+                    tags = mood.tags.ifBlank { existingInSlot.tags },
+                    note = mood.note.ifBlank { existingInSlot.note },
+                    recordedAt = now
                 )
             )
             true
         } else {
-            db.moodLogDao().insert(mood.copy(recordedAt = System.currentTimeMillis()))
-            // Award daily Journal + Mood reward once both are logged (or mood logged today)
-            val hasJournalToday = db.journalDao().getAllOnce().any { it.entryDate == mood.logDate }
-            if (hasJournalToday) {
-                awardGamificationLocked(
-                    eventType = GamificationEngine.EVENT_JOURNAL_MOOD,
-                    xp = 20,
-                    coins = 10,
-                    maxPerDay = 1
-                )
+            db.moodLogDao().insert(mood.copy(recordedAt = now))
+            // Award daily Journal + Mood reward once per day
+            if (sameDayEntries.isEmpty()) {
+                val hasJournalToday = db.journalDao().getAllOnce().any { it.entryDate == mood.logDate }
+                if (hasJournalToday) {
+                    awardGamificationLocked(
+                        eventType = GamificationEngine.EVENT_JOURNAL_MOOD,
+                        xp = 20,
+                        coins = 10,
+                        maxPerDay = 1
+                    )
+                }
             }
             false
         }
